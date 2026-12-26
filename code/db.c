@@ -2431,10 +2431,15 @@ void fread_vector(long vector[], FILE *fp)
  */
 char *fread_string(FILE *fp)
 {
-	char *plast;
-	char buf[MAX_BUF], c;
+	// A string, grown as the text is read. This was a buffer of MAX_BUF with
+	// nothing counting what went into it, and it is how a player file's
+	// description and role come back in. Neither is held to that length when it
+	// is written ("description +" stops at about twice it), so a character
+	// saved with a long enough description wrote past the buffer at every later
+	// login.
+	std::string buf;
+	char c;
 
-	plast = &buf[0];
 	/*
 	 * Skip blanks.
 	 * Read first char.
@@ -2444,8 +2449,10 @@ char *fread_string(FILE *fp)
 		c = getc(fp);
 	} while (isspace(c));
 
-	if ((*plast++ = c) == '~')
+	if (c == '~')
 		return &str_empty[0];
+
+	buf += c;
 
 	for (;;)
 	{
@@ -2455,7 +2462,7 @@ char *fread_string(FILE *fp)
 		 *   -- Furey
 		 */
 
-		switch (*plast = getc(fp))
+		switch (c = getc(fp))
 		{
 			case EOF:
 				/* temp fix */
@@ -2464,15 +2471,14 @@ char *fread_string(FILE *fp)
 				/* exit( 1 ); */
 				break;
 			case '\n':
-				plast++;
-				*plast++ = '\r';
+				buf += "\n\r";
 				break;
 			case '\r':
 				break;
 			case '~':
-				plast++;
-				plast[-1] = '\0';
-				return palloc_string(buf);
+				// c_str() and not the string itself: a zero byte in the file
+				// ends the text here, as it did when this was a char array.
+				return palloc_string(buf.c_str());
 				/*
 				{
 					union
@@ -2529,7 +2535,7 @@ char *fread_string(FILE *fp)
 				}
 				*/
 			default:
-				plast++;
+				buf += c;
 				break;
 		}
 	}

@@ -699,3 +699,45 @@ SCENARIO("the wine flute's glow fades when it is emptied", "[wine_pulse]")
 		}
 	}
 }
+
+// one_argument copies the first word of a line into whatever it is handed, and
+// counts nothing. A word can be the whole input line, so what it is handed has
+// to be the size of one. do_embalm handed it a hundred bytes.
+
+SCENARIO("embalm reads the name of what to embalm, whatever its length", "[do_embalm]")
+{
+	TestWorld::WireSkillNumbers();
+
+	GIVEN("a necromancer who knows how to embalm, with nothing to embalm")
+	{
+		TestWorld world;
+		auto room = world.CreateRoom();
+		auto necromancer = world.CreatePlayer("Mortician", room, CLASS_NECROMANCER);
+
+		necromancer->pcdata->learned[gsn_embalm] = 100;
+
+		WHEN("they name something that is not there")
+		{
+			std::string line = "corpse";
+
+			do_embalm(necromancer, line.data());
+
+			THEN("they are told so")
+			{
+				REQUIRE(TestWorld::Heard(necromancer, "You don't have that item to embalm."));
+			}
+		}
+
+		WHEN("they name something with one word as long as the input line")
+		{
+			std::string line(MAX_INPUT_LENGTH - 2 - strlen("embalm "), 'a');
+
+			do_embalm(necromancer, line.data());
+
+			THEN("they are told it is not there")
+			{
+				REQUIRE(TestWorld::Heard(necromancer, "You don't have that item to embalm."));
+			}
+		}
+	}
+}

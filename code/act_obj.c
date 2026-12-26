@@ -4438,7 +4438,10 @@ bool hands_full(CHAR_DATA *ch)
 void do_embalm(CHAR_DATA *ch, char *argument)
 {
 	OBJ_DATA *corpse;
-	char arg[100];
+	// The size of an input line, which is the size one_argument needs: it
+	// copies a word of any length into what it is given, and a word can be the
+	// whole line. This was 100 bytes.
+	char arg[MAX_INPUT_LENGTH];
 
 	if (get_skill(ch, gsn_embalm) == 0 || ch->level < skill_table[gsn_embalm].skill_level[class_index(ch->Class()->GetIndex())])
 	{

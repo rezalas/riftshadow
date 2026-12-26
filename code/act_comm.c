@@ -338,10 +338,15 @@ void do_cb(CHAR_DATA *ch, char *argument)
 
 	REMOVE_BIT(ch->comm, COMM_NOCABAL);
 
-	char buf[MAX_STRING_LENGTH];
+	// A string, not a fixed buffer. An input line can be as long as
+	// MAX_STRING_LENGTH (MAX_INPUT_LENGTH is the same number), so a line that
+	// fills it, with the cabal's name, the speaker's and the color codes in
+	// front, was written past the end of one. send_to_char takes the whole of
+	// it, as it always took the whole of a shorter one.
+	std::string buf;
 	if (IS_SET(ch->comm, COMM_ANSI))
 	{
-		sprintf(buf, "%s%s: %s%s%s\n\r",
+		buf = fmt::sprintf("%s%s: %s%s%s\n\r",
 				cabal_table[ch->cabal].who_name,
 				is_npc(ch) ? ch->short_descr : ch->true_name,
 				get_char_color(ch, "channels"),
@@ -350,13 +355,13 @@ void do_cb(CHAR_DATA *ch, char *argument)
 	}
 	else
 	{
-		sprintf(buf, "%s%s: %s\n\r",
+		buf = fmt::sprintf("%s%s: %s\n\r",
 				cabal_table[ch->cabal].who_name,
 				is_npc(ch) ? ch->short_descr : ch->name,
 				argument);
 	}
 
-	send_to_char(buf, ch);
+	send_to_char(buf.c_str(), ch);
 
 	for (OwningListWalk<DESCRIPTOR_DATA> walk(descriptor_list); !walk.Done(); walk.Step())
 	{
@@ -373,7 +378,7 @@ void do_cb(CHAR_DATA *ch, char *argument)
 		{
 			if (IS_SET(listener->comm, COMM_ANSI))
 			{
-				sprintf(buf, "%s%s: %s%s%s\n\r",
+				buf = fmt::sprintf("%s%s: %s%s%s\n\r",
 						cabal_table[ch->cabal].who_name,
 						!is_npc(ch) && can_see(listener, ch) ? ch->true_name : pers(ch, listener),
 						get_char_color(listener, "channels"),
@@ -382,13 +387,13 @@ void do_cb(CHAR_DATA *ch, char *argument)
 			}
 			else
 			{
-				sprintf(buf, "%s%s: %s\n\r",
+				buf = fmt::sprintf("%s%s: %s\n\r",
 						cabal_table[ch->cabal].who_name,
 						!is_npc(ch) && can_see(listener, ch) ? ch->true_name : pers(ch, listener),
 						argument);
 			}
 
-			send_to_char(buf, listener);
+			send_to_char(buf.c_str(), listener);
 		}
 	}
 }
@@ -951,9 +956,11 @@ void do_whisper(CHAR_DATA *ch, char *argument) /* whisper -- dioxide */
 		return;
 	}
 
-	char buf[MAX_STRING_LENGTH];
-	sprintf(buf, "You whisper '%s%s%s'", get_char_color(ch, "red"), argument, END_COLOR(ch));
-	act(buf, ch, nullptr, argument, TO_CHAR);
+	// A string, because the whisper can fill an input line and the words around
+	// it do not fit in a buffer the same size as the line. act() cuts what it
+	// is handed to the length of one message, as it does for any long text.
+	auto buf = fmt::sprintf("You whisper '%s%s%s'", get_char_color(ch, "red"), argument, END_COLOR(ch));
+	act(buf.c_str(), ch, nullptr, argument, TO_CHAR);
 
 	if (IS_SET(ch->in_room->progtypes, RPROG_SPEECH))
 		ch->in_room->rprogs->speech_prog(ch->in_room, ch, argument);
@@ -968,8 +975,8 @@ void do_whisper(CHAR_DATA *ch, char *argument) /* whisper -- dioxide */
 			}
 			else
 			{
-				sprintf(buf, "$n whispers '%s%s%s'", get_char_color(victim, "red"), argument, END_COLOR(victim));
-				act(buf, ch, nullptr, victim, TO_VICT);
+				buf = fmt::sprintf("$n whispers '%s%s%s'", get_char_color(victim, "red"), argument, END_COLOR(victim));
+				act(buf.c_str(), ch, nullptr, victim, TO_VICT);
 
 				if (IS_SET(victim->progtypes, MPROG_SPEECH) && victim != ch)
 					victim->pIndexData->mprogs->speech_prog(victim, ch, argument);
@@ -1124,17 +1131,19 @@ void do_pray(CHAR_DATA *ch, char *argument)
 
 	send_to_char("You pray to the heavens!\n\r", ch);
 
-	char buf[MAX_STRING_LENGTH];
-
+	// Strings, here and below. A prayer can fill an input line, and the time,
+	// the name and the room number in front of it do not fit in a buffer the
+	// same size as the line. pray is open to every character in any position,
+	// so this was the easiest of the channel overflows to reach.
 	auto fp = fopen(PRAYER_FILE, "a");
 	if (fp)
 	{
-		sprintf(buf, "%s: %s [%d] is PRAYing for: %s\n",
+		auto entry = fmt::sprintf("%s: %s [%d] is PRAYing for: %s\n",
 				log_time().c_str(),
 				ch->true_name,
 				ch->in_room->vnum,
 				argument);
-		fprintf(fp, "%s", buf);
+		fprintf(fp, "%s", entry.c_str());
 		fclose(fp);
 	}
 
@@ -1149,13 +1158,21 @@ void do_pray(CHAR_DATA *ch, char *argument)
 
 		if (d->connected == CON_PLAYING && Deref(d->character) != ch && !IS_SET(victim->comm, COMM_SHOUTSOFF) && !IS_SET(victim->comm, COMM_QUIET) && victim->level >= 52)
 		{
-			sprintf(buf, "%s%s [%d] is PRAYing for: %s%s\n\r",
+			// victim is whoever is behind the connection, which for a switched
+			// immortal is not the character it is wearing. The test above
+			// proved victim; this is the other handle, read and tested here.
+			CHAR_DATA *listener = Deref(d->character);
+
+			if (listener == nullptr)
+				continue;
+
+			auto buf = fmt::sprintf("%s%s [%d] is PRAYing for: %s%s\n\r",
 					get_char_color(victim, "prays"),
 					ch->true_name,
 					ch->in_room->vnum,
 					argument,
 					END_COLOR(victim));
-			send_to_char(buf, Deref(d->character));
+			send_to_char(buf.c_str(), listener);
 		}
 	}
 }
@@ -1255,9 +1272,14 @@ void do_tell(CHAR_DATA *ch, char *argument)
 	if (Deref(victim->desc) == nullptr && !is_npc(victim))
 	{
 		act("$N seems to have lost consciousness...try again later.", ch, nullptr, victim, TO_CHAR);
-		sprintf(buf, "%s tells you '%s'\n\r", pers(ch, victim), argument);
-		buf[0] = UPPER(buf[0]);
-		victim->pcdata->buffer->add(buf);
+
+		// The tell kept for a link-dead player is the one copy of the message
+		// this function builds itself, and it is a string because the message
+		// can fill an input line: with the teller's name in front it does not
+		// fit in a buffer the same size as the line.
+		auto missed = fmt::sprintf("%s tells you '%s'\n\r", pers(ch, victim), argument);
+		missed[0] = UPPER(missed[0]);
+		victim->pcdata->buffer->add(missed.c_str());
 		return;
 	}
 
@@ -1343,9 +1365,11 @@ void do_reply(CHAR_DATA *ch, char *argument)
 	if (Deref(victim->desc) == nullptr && !is_npc(victim) && !is_switched(victim) && victim->pcdata)
 	{
 		act("$N seems to have lost consciousness...try again later.", ch, nullptr, victim, TO_CHAR);
-		sprintf(buf, "%s tells you '%s'\n\r", pers(ch, victim), argument);
-		buf[0] = UPPER(buf[0]);
-		victim->pcdata->buffer->add(buf);
+
+		// A string, for the reason do_tell gives at the same place.
+		auto missed = fmt::sprintf("%s tells you '%s'\n\r", pers(ch, victim), argument);
+		missed[0] = UPPER(missed[0]);
+		victim->pcdata->buffer->add(missed.c_str());
 		return;
 	}
 
@@ -1614,7 +1638,15 @@ void do_pmote(CHAR_DATA *ch, char *argument)
 
 	char *letter, *name;
 	unsigned int matches = 0;
-	char last[MAX_INPUT_LENGTH];
+
+	// The copy each viewer is shown, and the letters of a name that has only
+	// partly matched so far. Both are strings because the copy can outgrow the
+	// line it is made from: a viewer's name becomes "you", and a name can be
+	// two letters long, so a line that is one short name over and over comes
+	// out half as long again. It used to be built in a buffer the size of the
+	// line. act() cuts what it is handed to the length of one message.
+	std::string shown, last;
+
 	for (auto vch = ch->in_room->people; vch != nullptr; vch = vch->next_in_room)
 	{
 		if (Deref(vch->desc) == nullptr || vch == ch)
@@ -1627,16 +1659,15 @@ void do_pmote(CHAR_DATA *ch, char *argument)
 			continue;
 		}
 
-		snprintf(temp, sizeof(temp), "%s", argument);
-		temp[strlen(argument) - strlen(letter)] = '\0';
-		last[0] = '\0';
+		shown.assign(argument, letter - argument);
+		last.clear();
 		name = vch->name;
 
 		for (; *letter != '\0'; letter++)
 		{
 			if (*letter == '\'' && matches == strlen(vch->name))
 			{
-				strcat(temp, "r");
+				shown += "r";
 				continue;
 			}
 
@@ -1656,24 +1687,24 @@ void do_pmote(CHAR_DATA *ch, char *argument)
 
 				if (matches == strlen(vch->name))
 				{
-					strcat(temp, "you");
-					last[0] = '\0';
+					shown += "you";
+					last.clear();
 					name = vch->name;
 					continue;
 				}
 
-				strncat(last, letter, 1);
+				last += *letter;
 				continue;
 			}
 
 			matches = 0;
-			strcat(temp, last);
-			strncat(temp, letter, 1);
-			last[0] = '\0';
+			shown += last;
+			shown += *letter;
+			last.clear();
 			name = vch->name;
 		}
 
-		act("$N$t", vch, temp, ch, TO_CHAR);
+		act("$N$t", vch, shown.c_str(), ch, TO_CHAR);
 	}
 
 	free_pstring(argument);
@@ -1714,10 +1745,12 @@ bool check_ooc(CHAR_DATA *ch, char *argument, char *type)
 		strstr(argument, "jew") || strstr(argument, "Jew") || strstr(argument, "kike") || strstr(argument, " spic") ||
 		strstr(argument, "newbie"))
 	{
-		char buf[MAX_STRING_LENGTH];
-		sprintf(buf, "%s is %sING: ", ch->name, type);
-		strcat(buf, argument);
-		wiznet(buf, nullptr, nullptr, WIZ_OOC, 0, 0);
+		// A string. Every spoken channel comes through here with the whole of
+		// what was said, which can fill an input line, and the name and the
+		// channel in front of it do not fit in a buffer the same size as the
+		// line. wiznet cuts what it shows to the length of one message.
+		auto buf = fmt::sprintf("%s is %sING: %s", ch->name, type, argument);
+		wiznet(buf.data(), nullptr, nullptr, WIZ_OOC, 0, 0);
 	}
 
 	return false;
@@ -2263,9 +2296,10 @@ void do_order(CHAR_DATA *ch, char *argument)
 
 			found = true;
 
-			char buf[MAX_STRING_LENGTH];
-			sprintf(buf, "$n orders you to '%s'.", argument);
-			act(buf, ch, nullptr, och, TO_VICT);
+			// A string: the order can be nearly a whole input line, and the
+			// words around it do not fit in a buffer the same size as the line.
+			auto buf = fmt::sprintf("$n orders you to '%s'.", argument);
+			act(buf.c_str(), ch, nullptr, och, TO_VICT);
 			interpret(och, argument);
 
 			if (!str_prefix(arg2, "disengage"))

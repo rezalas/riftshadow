@@ -3028,9 +3028,14 @@ void page_to_char(const char *txt, CHAR_DATA *ch)
 /* string pager */
 void show_string(struct descriptor_data *d, char *input)
 {
-	char buffer[4 * MAX_STRING_LENGTH];
+	// The page being put together. A string, because a page is measured in
+	// line breaks and not in bytes: this was a buffer of four times
+	// MAX_STRING_LENGTH, and a text with long lines in it (the tells kept for a
+	// player who lost their link, each of which can be a whole input line) put
+	// more than that into one page.
+	std::string buffer;
 	char buf[MAX_INPUT_LENGTH];
-	char *scan, *chk;
+	char *chk;
 	int lines = 0, toggle = 1;
 	int show_lines;
 
@@ -3052,16 +3057,20 @@ void show_string(struct descriptor_data *d, char *input)
 	else
 		show_lines = 0;
 
-	for (scan = buffer;; scan++, d->showstr_point++)
+	for (;; d->showstr_point++)
 	{
-		if (((*scan = *d->showstr_point) == '\n' || *scan == '\r') && (toggle = -toggle) < 0)
+		const char c = *d->showstr_point;
+
+		if ((c == '\n' || c == '\r') && (toggle = -toggle) < 0)
 		{
+			buffer += c;
 			lines++;
 		}
-		else if (!*scan || (show_lines > 0 && lines >= show_lines))
+		else if (!c || (show_lines > 0 && lines >= show_lines))
 		{
-			*scan = '\0';
-			write_to_buffer(d, buffer, strlen(buffer));
+			// The character that ended the page is not part of it, and the
+			// place in the text is left on it for the next page.
+			write_to_buffer(d, buffer.c_str(), buffer.size());
 			// Scanning for the first non-space is the whole of this loop. The
 			// empty body is deliberate, and the block below runs once after it
 			// rather than being the body.
@@ -3081,6 +3090,10 @@ void show_string(struct descriptor_data *d, char *input)
 			}
 
 			return;
+		}
+		else
+		{
+			buffer += c;
 		}
 	}
 }

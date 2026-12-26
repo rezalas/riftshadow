@@ -1,7 +1,10 @@
 #include <cstring>
+#include <string>
 
 #include "catch.hpp"
 #include "../code/db.h"
+#include "../code/pstring.h"
+#include "../code/recycle.h"
 
 // TEST_CASE("Test capitalization", "[string]" )
 // {
@@ -372,5 +375,73 @@ SCENARIO("the boot scan of a player section", "[ScanPlayerSection]")
 		}
 
 		fclose(fp);
+	}
+}
+
+// fread_string reads a string up to its closing '~'. It is how every long text
+// in an area file or a player file comes back in, a player's description and
+// role among them. It read into a buffer of MAX_BUF and never counted, and
+// nothing holds a description to that length when it is written, so a
+// character saved with a long enough one wrote past the buffer at every login
+// after.
+
+namespace
+{
+	/// Reads one string from a file holding the text given. Null is "(null)",
+	/// which is what the loader gets when the file runs out first.
+	std::string ReadString(const std::string &text)
+	{
+		FILE *fp = FileHolding(text.c_str());
+		char *read = fread_string(fp);
+
+		fclose(fp);
+
+		if (read == nullptr)
+			return "(null)";
+
+		std::string result = read;
+
+		free_pstring(read);
+
+		return result;
+	}
+}
+
+SCENARIO("reading a string from a file", "[fread_string]")
+{
+	GIVEN("strings that always fitted")
+	{
+		THEN("the text up to the tilde is the string, and the blanks in front of it are skipped")
+		{
+			REQUIRE(ReadString("hello~") == "hello");
+			REQUIRE(ReadString("  \n hello there~ and more") == "hello there");
+		}
+
+		THEN("a tilde on its own is the empty string")
+		{
+			REQUIRE(ReadString("~").empty());
+			REQUIRE(ReadString("   ~").empty());
+		}
+
+		THEN("a line feed comes back as a line feed and a carriage return, and a carriage return in the file is dropped")
+		{
+			REQUIRE(ReadString("line one\nline two\n~") == "line one\n\rline two\n\r");
+			REQUIRE(ReadString("line one\r\nline two~") == "line one\n\rline two");
+		}
+
+		THEN("a file that runs out before the tilde gives nothing")
+		{
+			REQUIRE(ReadString("no end") == "(null)");
+		}
+	}
+
+	GIVEN("a string longer than the buffer it used to be read into")
+	{
+		const std::string text(MAX_BUF + 4000, 'a');
+
+		THEN("all of it is read")
+		{
+			REQUIRE(ReadString(text + "~") == text);
+		}
 	}
 }

@@ -25,48 +25,6 @@
 // the direct ones: nanny's, and an immortal disconnecting their own connection,
 // which reaches close_socket the way quit does without quit's player file.
 
-/// Puts a connection on descriptor_list for the life of a scenario, which is
-/// what init_descriptor does for a real one. close_socket only destroys
-/// connections that are linked, so a test that wants the destruction has to
-/// link it.
-///
-/// Declare it after the TestWorld, so it goes first. If the connection is still
-/// open when the scenario ends -- which is what a regression looks like -- the
-/// list gives it up rather than destroying it, so that whoever built it frees
-/// it exactly once: the world for a player's connection, this for a bare one.
-class ListedConnection
-{
-public:
-	ListedConnection(DESCRIPTOR_DATA *d, bool ownedByWorld)
-		: connection(d->self), ownedByWorld(ownedByWorld)
-	{
-		descriptor_list.push_back(std::unique_ptr<DESCRIPTOR_DATA>(d));
-		d->globalNode = std::prev(descriptor_list.end());
-	}
-
-	~ListedConnection()
-	{
-		DESCRIPTOR_DATA *d = Deref(connection);
-
-		if (d == nullptr)
-			return;
-
-		d->globalNode->release();
-		descriptor_list.erase(d->globalNode);
-		d->globalNode = {};
-
-		if (!ownedByWorld)
-			free_descriptor(d);
-	}
-
-	ListedConnection(const ListedConnection &) = delete;
-	ListedConnection &operator=(const ListedConnection &) = delete;
-
-private:
-	Handle<DESCRIPTOR_DATA> connection;
-	bool ownedByWorld;
-};
-
 /// Registers a room under a vnum for the life of a scenario, so get_room_index
 /// finds it. The fixture's rooms are not in room_index_hash, and stop_idling
 /// asks for limbo by number.

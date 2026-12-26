@@ -1364,7 +1364,11 @@ void bounty_log(char *string)
 
 void do_credits(CHAR_DATA *ch, char *argument)
 {
-	char buf[500], buf2[500], buf3[500];
+	// buf and buf2 are the size of an input line because one_argument fills
+	// them: it copies a word of any length, and a word can be the whole line.
+	// They were 500 bytes each. buf3 only ever holds a line this function
+	// formats itself.
+	char buf[MAX_INPUT_LENGTH], buf2[MAX_INPUT_LENGTH], buf3[500];
 	CHAR_DATA *victim;
 	int i = 0;
 

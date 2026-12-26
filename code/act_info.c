@@ -3185,7 +3185,9 @@ void do_who(CHAR_DATA *ch, char *argument)
 	 */
 	for (;;)
 	{
-		char arg[MAX_STRING_LENGTH], arg2[500];
+		// arg2 is the size of an input line, as arg is. one_argument copies a
+		// word of any length into what it is given, and arg2 was 500 bytes.
+		char arg[MAX_STRING_LENGTH], arg2[MAX_INPUT_LENGTH];
 
 		argument = one_argument(argument, arg);
 		if (arg[0] == '\0')
@@ -4167,11 +4169,14 @@ void do_description(CHAR_DATA *ch, char *argument)
 			return;
 		}
 
-		char buf[MAX_STRING_LENGTH];
-		strcpy(buf, ch->description);
+		// A string, because nothing holds a description to the length of a
+		// buffer: "description +" adds a whole input line at a time and keeps
+		// going. Two long lines were enough for the copy made here to run past
+		// the end of one.
+		std::string buf = ch->description;
 
 		auto  found= false;
-		for (auto len = strlen(buf); len > 0; len--)
+		for (auto len = buf.size(); len > 0; len--)
 		{
 			if (buf[len] == '\r')
 			{
@@ -4181,22 +4186,31 @@ void do_description(CHAR_DATA *ch, char *argument)
 						len--;
 
 					found = true;
+
+					// A description that is one empty line has its line
+					// break at the very front, and backing up over it
+					// leaves nothing to step back from. len is unsigned,
+					// so the loop's own step used to wrap it round and
+					// carry the search on below the start of the text.
+					// There is no line before this one: it is the only
+					// line, and it goes the way any only line does.
+					if (len == 0)
+						break;
 				}
 				else /* found the second one */
 				{
-					buf[len + 1] = '\0';
+					buf.resize(len + 1);
 					free_pstring(ch->description);
 					
-					ch->description = palloc_string(buf);
+					ch->description = palloc_string(buf.c_str());
 					return;
 				}
 			}
 		}
 
-		buf[0] = '\0';
 		free_pstring(ch->description);
 
-		ch->description = palloc_string(buf);
+		ch->description = palloc_string("");
 
 		send_to_char("Ok\n\r", ch);
 		return;
@@ -5293,10 +5307,13 @@ void do_xlook(CHAR_DATA *ch, char *argument)
 		send_to_char("\n\rFighting: none.", ch);
 	}
 
+	// Sent as it is, not copied into buf first. A player's description can be
+	// several times the length of a buffer, so a mortal could write one that
+	// overran this command for any immortal who used it on them.
 	if (victim->description)
 	{
-		sprintf(buf, "\n\rDescription: %s", victim->description);
-		send_to_char(buf, ch);
+		send_to_char("\n\rDescription: ", ch);
+		send_to_char(victim->description, ch);
 	}
 
 	send_to_char("\n\rEquipment:\n\r", ch);
@@ -5398,7 +5415,7 @@ void do_trustchar(CHAR_DATA *ch, char *argument)
 
 void do_role(CHAR_DATA *ch, char *argument)
 {
-	char arg1[MAX_BUF], obuf[MAX_BUF];
+	char arg1[MAX_BUF];
 
 	if (is_npc(ch))
 		return;
@@ -5446,10 +5463,13 @@ void do_role(CHAR_DATA *ch, char *argument)
 				return;
 			}
 
-			strcpy(obuf, ch->pcdata->temp_role);
+			// A string. "role +" holds an entry to a limit, but "role format"
+			// can take it past that afterwards: formatting puts two spaces
+			// after every sentence.
+			std::string obuf = ch->pcdata->temp_role;
 
 			auto found = false;
-			for (auto len = strlen(obuf); len > 0; len--)
+			for (auto len = obuf.size(); len > 0; len--)
 			{
 				if (obuf[len] != '\r')
 					continue;
@@ -5460,21 +5480,27 @@ void do_role(CHAR_DATA *ch, char *argument)
 						len--;
 
 					found = true;
+
+					// As in do_description: nothing to step back from, so
+					// this is the only line. "role +" cannot store a bare
+					// line break today, which is the only text that gets
+					// here, but the index is unsigned and would wrap.
+					if (len == 0)
+						break;
 				}
 				else
 				{
-					obuf[len + 1] = '\0';
+					obuf.resize(len + 1);
 					free_pstring(ch->pcdata->temp_role);
-					ch->pcdata->temp_role = palloc_string(obuf);
+					ch->pcdata->temp_role = palloc_string(obuf.c_str());
 
 					send_to_char("Line deleted.\n\r", ch);
 					return;
 				}
 			}
 
-			obuf[0] = '\0';
 			free_pstring(ch->pcdata->temp_role);
-			ch->pcdata->temp_role = palloc_string(obuf);
+			ch->pcdata->temp_role = palloc_string("");
 
 			send_to_char("Line deleted.\n\r", ch);
 			return;
@@ -5482,22 +5508,27 @@ void do_role(CHAR_DATA *ch, char *argument)
 
 		if (!strcmp(arg1, "+"))
 		{
-			obuf[0] = '\0';
+			// Built in a string, and measured before it is kept. The test below
+			// is the one that was always here, but it ran after the entry and
+			// the new line had been copied into a buffer of MAX_BUF, and an
+			// entry just inside the limit with a full input line added to it is
+			// longer than that buffer.
+			std::string obuf;
 
 			if (ch->pcdata->temp_role)
-				strcat(obuf, ch->pcdata->temp_role);
+				obuf += ch->pcdata->temp_role;
 
-			strcat(obuf, argument[0] != '\0' ? argument : " ");
-			strcat(obuf, "\n\r");
+			obuf += argument[0] != '\0' ? argument : " ";
+			obuf += "\n\r";
 
-			if (strlen(obuf) + (ch->pcdata->role ? strlen(ch->pcdata->role) : 0) > MAX_BUF - 1000)
+			if (obuf.size() + (ch->pcdata->role ? strlen(ch->pcdata->role) : 0) > MAX_BUF - 1000)
 			{
 				send_to_char("Sorry, your role is too long.\n\r", ch);
 				return;
 			}
 
 			free_pstring(ch->pcdata->temp_role);
-			ch->pcdata->temp_role = palloc_string(obuf);
+			ch->pcdata->temp_role = palloc_string(obuf.c_str());
 
 			send_to_char("Ok.\n\r", ch);
 			return;
@@ -5544,27 +5575,29 @@ void do_role(CHAR_DATA *ch, char *argument)
 
 void add_role(CHAR_DATA *ch, char *string)
 {
-	char buf[MAX_BUF], obuf[MAX_BUF];
+	// A string. The limit "role +" keeps is on the role and the entry together
+	// as they were when the line was added. It leaves no room for the heading
+	// put between them here, and "role format" can lengthen the entry after it
+	// was measured, so the three together could be longer than a buffer of
+	// MAX_BUF.
+	std::string buf;
 
 	auto strtime = ctime(&current_time);
 	chomp(strtime);
 
 	if (ch->pcdata->role)
-		sprintf(buf, "%s", ch->pcdata->role);
-	else
-		strcpy(buf, "");
+		buf = ch->pcdata->role;
 
-	sprintf(obuf, "Role entry added on %s at level %d (%d hours):\n\r",
+	buf += fmt::sprintf("Role entry added on %s at level %d (%d hours):\n\r",
 		strtime,
 		ch->level,
 		(int)((ch->played + current_time - ch->logon) / 3600));
 
-	strcat(buf, obuf);
-	strcat(buf, string);
-	strcat(buf, "\n\r");
+	buf += string;
+	buf += "\n\r";
 
 	free_pstring(ch->pcdata->role);
-	ch->pcdata->role = palloc_string(buf);
+	ch->pcdata->role = palloc_string(buf.c_str());
 }
 
 void show_temp_role(CHAR_DATA *ch)

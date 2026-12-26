@@ -6784,7 +6784,10 @@ void colorful_end(CHAR_DATA *ch, [[maybe_unused]] AFFECT_DATA *af)
 void spell_colorful(int sn, int /* level */, CHAR_DATA *ch, SpellTarget /* vo */, CastMode /* mode */)
 {
 	AFFECT_DATA af;
-	char *parg, arg1[500], arg[500];
+	// Both the size of an input line, which is what one_argument needs: it
+	// copies a word of any length, and the target of a spell can be nearly the
+	// whole line. They were 500 bytes each.
+	char *parg, arg1[MAX_INPUT_LENGTH], arg[MAX_INPUT_LENGTH];
 	CHAR_DATA *victim;
 
 	parg = one_argument(target_name, arg1);

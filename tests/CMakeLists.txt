@@ -14,6 +14,7 @@ set(TEST_SRC_FILES act_obj_tests.c
 	act_ente_tests.c
 	act_info_tests.c
 	act_move_tests.c
+	act_wiz_tests.c
 	alias_tests.c
 	ban_tests.c
 	barred_tests.c
@@ -26,6 +27,7 @@ set(TEST_SRC_FILES act_obj_tests.c
 	db_tests.c
 	devextra_tests.c
 	dioextra_tests.c
+	editor_tests.c
 	fight_tests.c
 	gameloop_tests.c
 	handler_tests.c

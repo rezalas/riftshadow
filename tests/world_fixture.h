@@ -479,6 +479,48 @@ private:
 	ROOM_INDEX_DATA *room;
 };
 
+/// Puts a connection on descriptor_list for the life of a scenario, which is
+/// what init_descriptor does for a real one. Anything that reaches its audience
+/// by walking the connections (wiznet, the cabal channel, pray) hears nobody
+/// otherwise, and close_socket only destroys connections that are linked.
+///
+/// Declare it after the TestWorld, so it goes first. If the connection is still
+/// open when the scenario ends, the list gives it up rather than destroying it,
+/// so that whoever built it frees it exactly once: the world for a player's
+/// connection, this for a bare one.
+class ListedConnection
+{
+public:
+	explicit ListedConnection(DESCRIPTOR_DATA *d, bool ownedByWorld = true)
+		: connection(d->self), ownedByWorld(ownedByWorld)
+	{
+		descriptor_list.push_back(std::unique_ptr<DESCRIPTOR_DATA>(d));
+		d->globalNode = std::prev(descriptor_list.end());
+	}
+
+	~ListedConnection()
+	{
+		DESCRIPTOR_DATA *d = Deref(connection);
+
+		if (d == nullptr)
+			return;
+
+		d->globalNode->release();
+		descriptor_list.erase(d->globalNode);
+		d->globalNode = {};
+
+		if (!ownedByWorld)
+			free_descriptor(d);
+	}
+
+	ListedConnection(const ListedConnection &) = delete;
+	ListedConnection &operator=(const ListedConnection &) = delete;
+
+private:
+	Handle<DESCRIPTOR_DATA> connection;
+	bool ownedByWorld;
+};
+
 /// Puts a fixture character on char_list so the code under test can find it
 /// through get_char_world and friends. Ownership moves to the list, exactly as
 /// it does at the real link sites, so cleanup goes through the list rather than

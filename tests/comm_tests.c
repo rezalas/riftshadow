@@ -140,44 +140,6 @@ namespace
 		d->outtop = d->outsize - 1;
 		memset(d->outbuf, 'x', d->outtop);
 	}
-
-	/// Puts a connection on descriptor_list for the life of a scenario, as
-	/// init_descriptor does, and takes it back off if it is still there at the
-	/// end, so that whoever built it frees it exactly once: the world for a
-	/// player's connection, this for a bare one. Declare it after the
-	/// TestWorld, so it goes first.
-	class ListedConnection
-	{
-	public:
-		explicit ListedConnection(DESCRIPTOR_DATA *d, bool ownedByWorld = true)
-			: connection(d->self), ownedByWorld(ownedByWorld)
-		{
-			descriptor_list.push_back(std::unique_ptr<DESCRIPTOR_DATA>(d));
-			d->globalNode = std::prev(descriptor_list.end());
-		}
-
-		~ListedConnection()
-		{
-			DESCRIPTOR_DATA *d = Deref(connection);
-
-			if (d == nullptr)
-				return;
-
-			d->globalNode->release();
-			descriptor_list.erase(d->globalNode);
-			d->globalNode = {};
-
-			if (!ownedByWorld)
-				free_descriptor(d);
-		}
-
-		ListedConnection(const ListedConnection &) = delete;
-		ListedConnection &operator=(const ListedConnection &) = delete;
-
-	private:
-		Handle<DESCRIPTOR_DATA> connection;
-		bool ownedByWorld;
-	};
 }
 
 SCENARIO("an output buffer that overflows marks its connection instead of closing it", "[write_to_buffer]")
@@ -543,6 +505,77 @@ SCENARIO("a text that ends in a color marker stops at its end", "[colorconv]")
 			THEN("the marker is dropped and the text ends there")
 			{
 				REQUIRE(std::string(converted) == "red");
+			}
+		}
+	}
+}
+
+// The pager shows a long text a page at a time, and a page is so many line
+// breaks, not so many bytes. show_string put each page together in a buffer of
+// four times MAX_STRING_LENGTH and never asked how full it was, so a text with
+// long lines in it wrote past the end: the tells kept for a player who lost
+// their link are a whole input line each, and "replay" pages them.
+
+SCENARIO("the pager shows a text a page at a time", "[show_string]")
+{
+	GIVEN("a player whose pages are two lines long")
+	{
+		TestWorld world;
+		auto room = world.CreateRoom();
+		auto reader = world.CreatePlayer("Reader", room);
+		auto connection = Deref(reader->desc);
+
+		reader->lines = 2;
+
+		WHEN("they are paged four short lines")
+		{
+			page_to_char("one\n\rtwo\n\rthree\n\rfour\n\r", reader);
+
+			THEN("each page ends where it always did, half way through a line break")
+			{
+				REQUIRE(std::string(TestWorld::Output(reader)) == "\n\rone\n\rtwo\n");
+				REQUIRE(connection->showstr_point != nullptr);
+
+				TestWorld::ClearOutput(reader);
+				show_string(connection, (char *)"");
+
+				REQUIRE(std::string(TestWorld::Output(reader)) == "\n\r\rthree\n\r");
+				REQUIRE(connection->showstr_point != nullptr);
+
+				TestWorld::ClearOutput(reader);
+				show_string(connection, (char *)"");
+
+				REQUIRE(std::string(TestWorld::Output(reader)) == "\n\rfour\n\r");
+				REQUIRE(connection->showstr_point == nullptr);
+				REQUIRE(connection->showstr_head == nullptr);
+			}
+		}
+
+		WHEN("they answer the pager with a word")
+		{
+			page_to_char("one\n\rtwo\n\rthree\n\rfour\n\r", reader);
+			TestWorld::ClearOutput(reader);
+			show_string(connection, (char *)"quit");
+
+			THEN("the rest of the text is dropped")
+			{
+				REQUIRE(std::string(TestWorld::Output(reader)).empty());
+				REQUIRE(connection->showstr_point == nullptr);
+				REQUIRE(connection->showstr_head == nullptr);
+			}
+		}
+
+		WHEN("they are paged one line that is longer than the pager's old buffer")
+		{
+			const std::string line(4 * MAX_STRING_LENGTH + 1000, 'a');
+			const std::string text = line + "\n\r";
+
+			page_to_char(text.c_str(), reader);
+
+			THEN("the whole line is on the page")
+			{
+				REQUIRE(TestWorld::Heard(reader, text.c_str()));
+				REQUIRE(connection->showstr_point == nullptr);
 			}
 		}
 	}
