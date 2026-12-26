@@ -910,6 +910,13 @@ void report_cabal_items(CHAR_DATA *ch, char *argument)
 		sprintf(buf1, "%s is the guardian.", guardian->short_descr);
 		wiznet(buf1, 0, nullptr, WIZ_DEBUG, 0, 0);
 
+		// Empty until an item is found in somebody's hands. Nothing set it
+		// before, so when none of the cabal's items was being carried the
+		// guardian was made to say whatever the stack held. The test below also
+		// read obj, which is the last object walked and not a result, and is
+		// not set at all when there are no objects.
+		pbuf[0] = '\0';
+
 		for (auto &owned : object_list)
 		{
 			obj = owned.get();
@@ -926,7 +933,7 @@ void report_cabal_items(CHAR_DATA *ch, char *argument)
 			}
 		}
 
-		if (guardian != nullptr && pbuf[0] != '\0' && obj != nullptr)
+		if (pbuf[0] != '\0')
 			do_say(guardian, pbuf);
 	}
 }
@@ -1502,7 +1509,7 @@ void do_ctrack(CHAR_DATA *ch, char *argument)
 
 	if (!numMatches)
 	{
-		buffer = fmt::format("No players found in {}}.\n\r", arg);
+		buffer = fmt::format("No players found in {}.\n\r", arg);
 		send_to_char(buffer.c_str(), ch);
 	}
 	else

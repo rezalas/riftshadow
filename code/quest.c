@@ -665,8 +665,13 @@ void give_prog_ilopheth_hermit(CHAR_DATA *mob, CHAR_DATA *ch, OBJ_DATA *obj)
 				"Bring it back here,  and I'll give you what you want,  you grubber!");
 		RS.Queue.AddToQueue(70, "give_prog_ilopheth_hermit", "do_say_queue", do_say_queue, mob, "Are you still here?  Go on,  and find that page!  Now out you go,  hee hee!");
 		RS.Queue.AddToQueue(71, "give_prog_ilopheth_hermit", "do_look_queue", do_look_queue, ch, "auto");
-		RS.Queue.AddToQueue(71, "give_prog_ilopheth_hermit", "char_to_room", char_to_room, ch, outside);
+		// Out of the old room before into the new one. The queue runs a tick's
+		// entries in the order they were added, and these two were written the
+		// other way round, for a queue that ran the newest first: char_to_room
+		// linked the player into the destination, and char_from_room then took
+		// them out of it, leaving them in no room at all.
 		RS.Queue.AddToQueue(71, "give_prog_ilopheth_hermit", "char_from_room", char_from_room, ch);
+		RS.Queue.AddToQueue(71, "give_prog_ilopheth_hermit", "char_to_room", char_to_room, ch, outside);
 		RS.Queue.AddToQueue(71, "give_prog_ilopheth_hermit", "do_emote_queue", do_emote_queue, mob, "hustles you rapidly out of his shack.");
 
 		ch->pcdata->quests[TALISMANIC_QUEST] = 4;
@@ -700,8 +705,13 @@ void give_prog_ilopheth_hermit(CHAR_DATA *mob, CHAR_DATA *ch, OBJ_DATA *obj)
 				"expecting company,  hee hee!");
 		RS.Queue.AddToQueue(37, "give_prog_ilopheth_hermit", "do_emote_queue", do_emote_queue, mob, "winks mischievously.");
 		RS.Queue.AddToQueue(40, "give_prog_ilopheth_hermit", "do_look_queue", do_look_queue, ch, "auto");
-		RS.Queue.AddToQueue(40, "give_prog_ilopheth_hermit", "char_to_room", char_to_room, ch, outside);
+		// Out of the old room before into the new one. The queue runs a tick's
+		// entries in the order they were added, and these two were written the
+		// other way round, for a queue that ran the newest first: char_to_room
+		// linked the player into the destination, and char_from_room then took
+		// them out of it, leaving them in no room at all.
 		RS.Queue.AddToQueue(40, "give_prog_ilopheth_hermit", "char_from_room", char_from_room, ch);
+		RS.Queue.AddToQueue(40, "give_prog_ilopheth_hermit", "char_to_room", char_to_room, ch, outside);
 		RS.Queue.AddToQueue(40, "give_prog_ilopheth_hermit", "do_emote_queue", do_emote_queue, mob, "hustles you rapidly out of his shack.");
 		RS.Queue.AddToQueue(41, "give_prog_ilopheth_hermit", "talismanic_reward", talismanic_reward, ch);
 	}
@@ -1244,7 +1254,11 @@ int academy_smith_give(CHAR_DATA *ch, CHAR_DATA *mob, OBJ_DATA *obj)
 			else
 				buffer = fmt::format("a reinforced Academy {}", weapon_name_lookup(obj->value[0], "exotic"));
 			free_pstring(obj->short_descr);
-			obj->short_descr = buffer.data();
+			// A copy the object owns. This was the std::string's own storage, which is
+			// gone when this function returns: the weapon went back to the player with
+			// a short description pointing at freed memory, and when the weapon was
+			// destroyed free_pstring deleted memory it had never been given.
+			obj->short_descr = palloc_string(buffer.c_str());
 			setbit_quest_val(ch, SMITH_QUEST_COMP_ACQUIRED, (comp_vnum - MIN_COMPONENT));
 			mprog_give(10, nullptr, obj, mob, ch);
 			SET_STAGE(ch, 2);

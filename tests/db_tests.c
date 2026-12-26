@@ -214,3 +214,163 @@ SCENARIO("skipping to the next section of a player file", "[SkipToSection]")
 		fclose(fp);
 	}
 }
+
+// The boot scan reads every player file a word at a time, looking for a few
+// key words, and it cannot tell a key from the text of a value. A description,
+// a role and an alias are all text a player wrote, and all three sit in the
+// section it scans. It used to hand whatever followed "Levl" or "LogO" to
+// fread_number, which ends the process when that is not a number: one player
+// typing "description + Levl x", or defining an alias called levl, stopped the
+// server booting until somebody edited the file by hand.
+
+SCENARIO("reading a number only when a number is next", "[TryReadNumber]")
+{
+	GIVEN("a file with a number next")
+	{
+		FILE *fp = FileHolding("  51\nNext\n");
+		int number = -1;
+
+		THEN("it is read, and the file moves past it")
+		{
+			REQUIRE(TryReadNumber(fp, number));
+			REQUIRE(number == 51);
+			REQUIRE(strcmp(fread_word(fp), "Next") == 0);
+		}
+
+		fclose(fp);
+	}
+
+	GIVEN("a file with a word next")
+	{
+		FILE *fp = FileHolding(" x marks the spot\n");
+		int number = -1;
+
+		THEN("nothing is read, and the word is still there for the next reader")
+		{
+			REQUIRE_FALSE(TryReadNumber(fp, number));
+			REQUIRE(number == -1);
+			REQUIRE(strcmp(fread_word(fp), "x") == 0);
+		}
+
+		fclose(fp);
+	}
+
+	GIVEN("a file with a signed number next")
+	{
+		FILE *fp = FileHolding(" -5\n");
+		int number = -1;
+
+		THEN("it is left alone, since nothing these scans read is written with a sign")
+		{
+			REQUIRE_FALSE(TryReadNumber(fp, number));
+			REQUIRE(number == -1);
+		}
+
+		fclose(fp);
+	}
+
+	GIVEN("a file that has run out")
+	{
+		FILE *fp = FileHolding("   ");
+		int number = -1;
+
+		THEN("there is no number")
+		{
+			REQUIRE_FALSE(TryReadNumber(fp, number));
+			REQUIRE(number == -1);
+		}
+
+		fclose(fp);
+	}
+}
+
+SCENARIO("the boot scan of a player section", "[ScanPlayerSection]")
+{
+	GIVEN("an ordinary section")
+	{
+		FILE *fp = FileHolding(
+			"Name Tester~\n"
+			"LogO 1700000000\n"
+			"Desc A tall figure in gray.\n~\n"
+			"Levl 37\n"
+			"End\n\n#End\n");
+		PlayerSectionScan scan;
+
+		ScanPlayerSection(fp, scan);
+
+		THEN("the name, the last login and the level are found")
+		{
+			REQUIRE(strcmp(scan.name, "Tester") == 0);
+			REQUIRE(scan.lastLogin == 1700000000);
+			REQUIRE(scan.level == 37);
+		}
+
+		THEN("the scan stops at the section's End, with the file's own still to come")
+		{
+			REQUIRE(SkipToSection(fp));
+			REQUIRE(strcmp(fread_word(fp), "End") == 0);
+		}
+
+		fclose(fp);
+	}
+
+	GIVEN("a section whose description says Levl and then something that is not a number")
+	{
+		FILE *fp = FileHolding(
+			"Name Tester~\n"
+			"LogO 1700000000\n"
+			"Desc Levl x\n~\n"
+			"Levl 37\n"
+			"End\n\n#End\n");
+		PlayerSectionScan scan;
+
+		ScanPlayerSection(fp, scan);
+
+		THEN("the scan finishes, and the level is the one on the real line")
+		{
+			REQUIRE(scan.level == 37);
+		}
+
+		fclose(fp);
+	}
+
+	GIVEN("a section with an alias called levl, which is written after the real level")
+	{
+		FILE *fp = FileHolding(
+			"Name Tester~\n"
+			"LogO 1700000000\n"
+			"Levl 37\n"
+			"Alias levl look~\n"
+			"End\n\n#End\n");
+		PlayerSectionScan scan;
+
+		ScanPlayerSection(fp, scan);
+
+		THEN("the scan finishes, and the level is still the one on the real line")
+		{
+			REQUIRE(scan.level == 37);
+		}
+
+		fclose(fp);
+	}
+
+	GIVEN("a section whose role says LogO before any login has been read")
+	{
+		FILE *fp = FileHolding(
+			"Name Tester~\n"
+			"Role LogO and behold\n~\n"
+			"LogO 1700000000\n"
+			"Levl 37\n"
+			"End\n\n#End\n");
+		PlayerSectionScan scan;
+
+		ScanPlayerSection(fp, scan);
+
+		THEN("the scan finishes, and the login is the one on the real line")
+		{
+			REQUIRE(scan.lastLogin == 1700000000);
+		}
+
+		fclose(fp);
+	}
+}

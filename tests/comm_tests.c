@@ -1,4 +1,5 @@
 #include <cstring>
+#include <memory>
 #include <string>
 #include <fcntl.h>
 #include <unistd.h>
@@ -408,6 +409,140 @@ SCENARIO("the stat allocation prompt takes a word as long as the input line", "[
 				REQUIRE(connection->connected == CON_ALLOCATE_STATS);
 				REQUIRE(player->train == 5);
 				REQUIRE(player->perm_stat[STAT_STR] == 12);
+			}
+		}
+	}
+}
+
+// The %e prompt code lists the exits a character can see. It used to finish by
+// appending "none" for a room with no visible exit, and it appended it to the
+// prompt buffer with strcat while that buffer was still being filled through a
+// pointer and had no terminator, so the word went wherever the first zero byte
+// on the stack happened to be, inside the buffer or past it. Inside, the rest
+// of the prompt was written over it, so it was never shown.
+//
+// These pin what a player sees, which removing that write does not change.
+// They cannot see the write itself: where it lands depends on what the stack
+// held, and the address sanitizer hands the function a clean frame. Planting
+// the old line back leaves them passing in every build.
+
+SCENARIO("the exits a prompt shows", "[bust_a_prompt]")
+{
+	GIVEN("a player whose prompt lists the exits")
+	{
+		TestWorld world;
+		auto room = world.CreateRoom();
+		auto beyond = world.CreateRoom("Beyond");
+		auto player = world.CreatePlayer("Wayfinder", room);
+
+		free_pstring(player->prompt);
+		player->prompt = palloc_string("<%e> ");
+
+		WHEN("the room has an exit")
+		{
+			world.LinkRooms(room, beyond, 0);
+			TestWorld::ClearOutput(player);
+
+			bust_a_prompt(player);
+
+			THEN("its letter is in the prompt")
+			{
+				REQUIRE(TestWorld::Heard(player, "<N> "));
+			}
+		}
+
+		WHEN("the room has no exit")
+		{
+			TestWorld::ClearOutput(player);
+
+			bust_a_prompt(player);
+
+			THEN("the list is empty, as it always has been")
+			{
+				REQUIRE(TestWorld::Heard(player, "<> "));
+			}
+		}
+	}
+}
+
+// act() and colorconv() both scan a text for a marker followed by a letter:
+// '$' and a code in act, '{' and a color in colorconv. Each stepped over the
+// letter without asking whether there was one. A text that ends in the marker
+// has only its terminator after it, so the scan stepped over that and carried
+// on reading whatever came next in memory until it happened on a zero.
+//
+// The texts here are held in allocations of exactly their own size, so that
+// one byte past the terminator is memory the address sanitizer knows nothing
+// may read. In a plain build what is read is whatever the heap holds there.
+
+namespace
+{
+	/// A copy of the text in a block of exactly its size.
+	std::unique_ptr<char[]> ExactCopy(const char *text)
+	{
+		auto copy = std::make_unique<char[]>(std::strlen(text) + 1);
+
+		std::strcpy(copy.get(), text);
+		return copy;
+	}
+}
+
+SCENARIO("a message that ends in a dollar sign stops at its end", "[act]")
+{
+	GIVEN("a player")
+	{
+		TestWorld world;
+		auto room = world.CreateRoom();
+		auto player = world.CreatePlayer("Reader", room);
+
+		WHEN("a message ending in '$' is shown to them")
+		{
+			auto format = ExactCopy("The sign reads $");
+
+			TestWorld::ClearOutput(player);
+			act(format.get(), player, nullptr, nullptr, TO_CHAR);
+
+			THEN("the dangling code is marked as a bad one, and nothing follows it")
+			{
+				REQUIRE(std::string(TestWorld::Output(player)) == "\n\rThe sign reads  <@@@> \n\r");
+			}
+		}
+	}
+}
+
+SCENARIO("a text that ends in a color marker stops at its end", "[colorconv]")
+{
+	GIVEN("a player without color, and one with")
+	{
+		TestWorld world;
+		auto room = world.CreateRoom();
+		auto plain = world.CreatePlayer("Plain", room);
+		auto colorful = world.CreatePlayer("Colorful", room);
+
+		SET_BIT(colorful->act, PLR_COLOR);
+
+		auto text = ExactCopy("red{");
+		char converted[MAX_STRING_LENGTH];
+
+		WHEN("it is converted for the player without color")
+		{
+			converted[0] = '\0';
+			colorconv(converted, text.get(), plain);
+
+			THEN("the marker is dropped and the text ends there")
+			{
+				REQUIRE(std::string(converted) == "red");
+			}
+		}
+
+		WHEN("it is converted for the player with color")
+		{
+			converted[0] = '\0';
+			colorconv(converted, text.get(), colorful);
+
+			THEN("the marker is dropped and the text ends there")
+			{
+				REQUIRE(std::string(converted) == "red");
 			}
 		}
 	}

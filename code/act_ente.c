@@ -50,13 +50,21 @@
 /* random room generation procedure */
 ROOM_INDEX_DATA *get_random_room(CHAR_DATA *ch)
 {
-	auto getRoomIndex = []()
+	// Draws until it finds a room, as it did before 2019. Most numbers in the
+	// range have no room behind them, and for a time this loop ran only while
+	// the draw found one: it gave up, and returned null, the first time a draw
+	// missed, which is most first draws. Three of its four callers put the
+	// character in whatever comes back without looking at it.
+	//
+	// It ends because the world always holds a room that qualifies. It does
+	// not end in a world that holds none.
+	for (;;)
 	{
-		return get_room_index(number_range(0, 65535));
-	};
-	
-	for (auto room = getRoomIndex(); room != nullptr; room = getRoomIndex())
-	{
+		auto room = get_room_index(number_range(0, 65535));
+
+		if (room == nullptr)
+			continue;
+
 		if (can_see_room(ch, room)
 			&& !room_is_private(room)
 			&& !IS_SET(room->room_flags, ROOM_PRIVATE) 
@@ -73,8 +81,6 @@ ROOM_INDEX_DATA *get_random_room(CHAR_DATA *ch)
 				return room;
 		}
 	}
-
-	return nullptr;
 }
 
 /* RT Enter portals */

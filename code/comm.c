@@ -693,7 +693,6 @@ void bust_a_prompt(CHAR_DATA *ch)
 	char doors[MAX_INPUT_LENGTH];
 	EXIT_DATA *pexit;
 	int number_people;
-	bool found;
 	const char *dir_name[] = {"N", "E", "S", "W", "U", "D"};
 	int door;
 	point = buf;
@@ -741,7 +740,6 @@ void bust_a_prompt(CHAR_DATA *ch)
 		switch (*str)
 		{
 			case 'e':
-				found= false;
 				doors[0] = '\0';
 
 				for (door = 0; door < 6; door++)
@@ -752,13 +750,20 @@ void bust_a_prompt(CHAR_DATA *ch)
 						&& !IS_SET(pexit->exit_info, EX_NONOBVIOUS)
 						&& (!IS_SET(pexit->exit_info, EX_CLOSED) || is_immortal(ch)))
 					{
-						found = true;
 						strcat(doors, dir_name[door]);
 					}
 				}
 
-				if (!found || (is_affected_by(ch, AFF_BLIND) && !is_immortal(ch)))
-					strcat(buf, "none");
+				// TODO: this used to end by appending "none" when no exit was seen
+				// or the character was blind -- to buf, with strcat, while buf is
+				// being filled through `point` and has no terminator yet. The word
+				// went to the first zero byte the stack happened to hold, which can
+				// be past the end of buf, and when it did land inside buf the rest
+				// of the prompt was written over it: it has never been displayed.
+				// The write is gone and what the player sees is unchanged. Showing
+				// "none" for a room with no exits, and hiding the exits from a
+				// blind character, was plainly the intent and is not what the game
+				// has ever done, so it is a decision and not part of this repair.
 
 				sprintf(buf2, "%s", doors);
 				i = buf2;
@@ -3198,7 +3203,12 @@ void act_area(const char *format, CHAR_DATA *ch, CHAR_DATA *victim)
 					}
 				}
 
-				++str;
+				// A format that ends in '$' has brought str to its terminator here, and
+				// has already been answered as a bad code. Stepping over the terminator
+				// as if it were the code's letter carried the scan on into whatever
+				// followed the string.
+				if (*str != '\0')
+					++str;
 
 				while (*i != '\0')
 				{
@@ -3490,7 +3500,12 @@ void act_new(const char *format, CHAR_DATA *ch, ActArg arg1, ActArg arg2, ActTar
 				i = " <@@@> ";
 			}
 
-			++str;
+			// A format that ends in '$' has brought str to its terminator here, and
+			// has already been answered as a bad code. Stepping over the terminator
+			// as if it were the code's letter carried the scan on into whatever
+			// followed the string.
+			if (*str != '\0')
+				++str;
 
 			while (*i != '\0')
 			{
@@ -3759,6 +3774,13 @@ void colorconv(char *buffer, const char *txt, CHAR_DATA *ch)
 				if (*point == '{')
 				{
 					point++;
+
+					// A text that ends in '{' has no color letter after it, only
+					// its terminator, and the loop's own step would carry the
+					// scan past that.
+					if (*point == '\0')
+						break;
+
 					skip = color(*point, ch, buffer);
 
 					while (skip-- > 0)
@@ -3782,6 +3804,10 @@ void colorconv(char *buffer, const char *txt, CHAR_DATA *ch)
 				if (*point == '{')
 				{
 					point++;
+
+					if (*point == '\0')
+						break;
+
 					continue;
 				}
 

@@ -92,11 +92,20 @@ void do_delete(CHAR_DATA *ch, char *argument)
 		}
 		else
 		{
+			// The one thing that makes the quit below refuse an automatic quit.
+			// It is asked here, before anything is undone: without it a player
+			// with events pending was stripped of every affect, announced as
+			// gone and entered in the graveyard, was then refused the quit, and
+			// had their pfile deleted from under them while they played on.
+			if (RS.Queue.HasQueuePending(ch))
+			{
+				send_to_char("You cannot delete yourself while events requiring your presence are pending.\n\r", ch);
+				return;
+			}
+
 			if (ch->level > 30)
 				perm_death_log(ch, 1);
 
-			char strsave[MAX_INPUT_LENGTH];
-			sprintf(strsave, "%s/%s.plr", RIFT_PLAYER_DIR, capitalize(ch->name));
 			wiznet("$N turns $Mself into line noise.", ch, nullptr, 0, 0, 0);
 			ch->pause = 0;
 
@@ -109,15 +118,24 @@ void do_delete(CHAR_DATA *ch, char *argument)
 			act("$n has left Shalar, never to return.", ch, nullptr, nullptr, TO_ROOM);
 
 			plug_graveyard(ch, 1);
-			do_quit_new(ch, "", true);
 
+			// Everything the deletion needs from the character is read before
+			// the quit, which extracts and frees it. These three were read
+			// afterwards, out of freed memory.
 			auto cname = palloc_string(ch->true_name);
 
 			// Archiving the pfile into dead_char is what makes a name refuse to
 			// be reused, so only a character with real time behind it retires
 			// its name. Anything shorter frees the name for someone else.
 			auto save_pfile = ((ch->played + (current_time - ch->logon)) / 3600) >= 15;
-			delete_char(cname, save_pfile);
+			auto self = ch->self;
+
+			do_quit_new(ch, "", true);
+
+			// The handle answers whether the quit went through. If it did not,
+			// the character is still in the game and still needs its pfile.
+			if (Deref(self) == nullptr)
+				delete_char(cname, save_pfile);
 
 			free_pstring(cname);
 			return;

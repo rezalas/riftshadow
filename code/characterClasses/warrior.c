@@ -144,8 +144,14 @@ void do_style(CHAR_DATA *ch, char *argument)
 
 	style = style_lookup(argument);
 
-	if (ch->pcdata->learned[skill_lookup(style_table[style].name)] < 2)
-		ch->pcdata->learned[skill_lookup(style_table[style].name)] = 2;
+	// The floor is applied before the test below for whether a style was named
+	// at all. A word that is no style looks up as row 0, "none", and there is
+	// no skill of that name, so skill_lookup answers -1: the write then landed
+	// one short before learned[], on the character's dehydration counter.
+	const int styleSkill = skill_lookup(style_table[style].name);
+
+	if (styleSkill >= 0 && ch->pcdata->learned[styleSkill] < 2)
+		ch->pcdata->learned[styleSkill] = 2;
 
 	if (!style || !IS_SET(ch->pcdata->styles, style_table[style].bit))
 	{

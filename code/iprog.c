@@ -1689,8 +1689,13 @@ void verb_prog_antava_touch_hand([[maybe_unused]] OBJ_DATA *obj, CHAR_DATA *ch, 
 	RS.Queue.AddToQueue(14,"verb_prog_antava_touch_hand", "act_queue", act_queue, "Darkness closes back in upon the antechamber as the stone above you shuts abruptly!", ch, nullptr, nullptr, TO_CHAR);
 	RS.Queue.AddToQueue(9, "verb_prog_antava_touch_hand", "do_look_queue", do_look_queue, ch, "auto");
 	RS.Queue.AddToQueue(9, "verb_prog_antava_touch_hand", "act_queue", act_queue, "$n suddenly slides down from above!", ch, nullptr, nullptr, TO_ROOM);
-	RS.Queue.AddToQueue(9, "verb_prog_antava_touch_hand", "char_to_room", char_to_room, ch, tomb);
+	// Out of the old room before into the new one. The queue runs a tick's
+	// entries in the order they were added, and these two were written the
+	// other way round, for a queue that ran the newest first: char_to_room
+	// linked the player into the destination, and char_from_room then took
+	// them out of it, leaving them in no room at all.
 	RS.Queue.AddToQueue(9, "verb_prog_antava_touch_hand", "char_from_room", char_from_room, ch);
+	RS.Queue.AddToQueue(9, "verb_prog_antava_touch_hand", "char_to_room", char_to_room, ch, tomb);
 	RS.Queue.AddToQueue(9, "verb_prog_antava_touch_hand", "act_queue", act_queue, "You suddenly feel the ground drop out from under you!", ch, nullptr, nullptr, TO_CHAR);
 	RS.Queue.AddToQueue(9, "verb_prog_antava_touch_hand", "act_queue", act_queue, "The sound of grinding granite fills the air as $n suddenly drops out of sight!", ch, nullptr, nullptr, TO_ROOM);
 	RS.Queue.AddToQueue(2, "verb_prog_antava_touch_hand", "WAIT_STATE", WAIT_STATE, ch, PULSE_VIOLENCE * 5);
@@ -3420,7 +3425,12 @@ void wine_pulse(OBJ_DATA *obj, [[maybe_unused]] OBJ_AFFECT_DATA *af)
 	{
 		REMOVE_BIT(obj->extra_flags, ITEM_GLOW);
 
-		send_to_char("As the wine drains from the flute, the light from within it fades.\n\r", ch);
+		// Nobody is carrying a flute that was put down before it was emptied:
+		// pour, drop, drink. The glow still goes out. There is just no one to
+		// tell, and send_to_char reads its character without asking.
+		if (ch != nullptr)
+			send_to_char("As the wine drains from the flute, the light from within it fades.\n\r", ch);
+
 		affect_strip_obj(obj, gsn_bash);
 	}
 }

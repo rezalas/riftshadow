@@ -556,8 +556,12 @@ void move_char(CHAR_DATA *ch, int door, bool automatic, bool fcharm)
 
 		if (is_affected(ch, gsn_door_bash))
 			act("$n goes crashing through the door $T.", ch, nullptr, dir_name[door], TO_ROOM);
-		else
-			sprintf(exbuf, "leave");
+
+		// The verb starts as "leave" for everybody. It used to be set only on
+		// the else of the test above, so somebody carried through a door they
+		// had just bashed open got no verb unless one of the ones below applied,
+		// and the room was shown "$n <whatever was on the stack>s <direction>."
+		sprintf(exbuf, "leave");
 
 		if (to_room->sector_type == SECT_UNDERWATER || ch->in_room->sector_type == SECT_UNDERWATER || swimmer)
 			sprintf(exbuf, "swim");

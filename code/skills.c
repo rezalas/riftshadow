@@ -756,9 +756,13 @@ void check_improve(CHAR_DATA *ch, int sn, bool success, int multiplier)
 				sprintf(buf, "[1;33mYou learn from your mistakes, and your %s skill improves.[0m\n\r", skill_table[sn].name);
 			else if (!IS_SET(ch->comm, COMM_ANSI) && (ch->pcdata->learned[sn] + inum) < 100)
 				sprintf(buf, "You learn from your mistakes, and your %s skill improves.\n\r", skill_table[sn].name);
-			else if (IS_SET(ch->comm, COMM_ANSI) && ch->pcdata->learned[sn] + inum == 100)
+			// The gain is one to three points and is capped at 100 below, so from
+			// 98 or 99 the sum can be 101 or 102. These two tested for exactly
+			// 100, so on those gains no message was written and the buffer was
+			// sent as the stack had left it. Past 100 is perfected too.
+			else if (IS_SET(ch->comm, COMM_ANSI) && ch->pcdata->learned[sn] + inum >= 100)
 				sprintf(buf, "[1;33mYou learn from your mistakes, and manage to perfect %s![0m\n\r", skill_table[sn].name);
-			else if (!IS_SET(ch->comm, COMM_ANSI) && ch->pcdata->learned[sn] + inum == 100)
+			else if (!IS_SET(ch->comm, COMM_ANSI) && ch->pcdata->learned[sn] + inum >= 100)
 				sprintf(buf, "You learn from your mistakes, and manage to perfect %s!\n\r", skill_table[sn].name);
 
 			send_to_char(buf, ch);

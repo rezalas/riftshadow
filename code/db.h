@@ -202,6 +202,30 @@ char fread_letter (FILE *fp);
 /// @return Whether a section marker was found.
 bool SkipToSection (FILE *fp);
 int fread_number (FILE *fp);
+/// Reads the number that comes next in the file, when a number is what comes
+/// next. For the scans that pick key words out of a player file without knowing
+/// whether they are looking at a key or at text a player wrote: fread_number
+/// ends the process on anything that is not a number.
+/// @param fp The file to read.
+/// @param number Set to the number read. Left alone when there was none.
+/// @return Whether a number was read. When not, nothing past the blanks before
+/// the next character has been consumed.
+bool TryReadNumber (FILE *fp, int &number);
+
+/// What the boot scan takes from the #PLAYER section of a player file.
+struct PlayerSectionScan
+{
+	char name[MAX_INPUT_LENGTH] = "";
+	int lastLogin = 0;
+	int level = 0;
+};
+
+/// Reads a player file's #PLAYER section through its End, for the boot scan:
+/// the name, the last login, the level, and one more member counted for the
+/// character's cabal.
+/// @param fp The file, positioned just after the word PLAYER.
+/// @param scan Filled in with what was found.
+void ScanPlayerSection (FILE *fp, PlayerSectionScan &scan);
 long fread_flag (FILE *fp);
 void fread_flag_new (long vector[], FILE *fp);
 long vector_convert (char letter);

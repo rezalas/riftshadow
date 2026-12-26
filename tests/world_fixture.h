@@ -451,6 +451,34 @@ inline void TestHelperSetupTrainer(CHAR_DATA *trainer, char *name = (char *)"tra
 	memset(trainer->pIndexData->profs_taught, -1, sizeof(short) * MAX_PROFS_TAUGHT_BY_MOB);
 }
 
+/// Puts a fixture room where get_room_index can find it, for as long as this
+/// object lives. The fixture's rooms are not in the vnum table, and most code
+/// never asks it. What does is code that names a room by number: a pet shop
+/// looking for its kennel, a quest sending a player somewhere. Declare it after
+/// the TestWorld that owns the room, so it goes first.
+class RoomInVnumTable
+{
+public:
+	RoomInVnumTable(ROOM_INDEX_DATA *room, int vnum) : room(room)
+	{
+		room->vnum = vnum;
+		room->next = room_index_hash[vnum % MAX_KEY_HASH];
+		room_index_hash[vnum % MAX_KEY_HASH] = room;
+	}
+
+	~RoomInVnumTable()
+	{
+		room_index_hash[room->vnum % MAX_KEY_HASH] = room->next;
+		room->next = nullptr;
+	}
+
+	RoomInVnumTable(const RoomInVnumTable &) = delete;
+	RoomInVnumTable &operator=(const RoomInVnumTable &) = delete;
+
+private:
+	ROOM_INDEX_DATA *room;
+};
+
 /// Puts a fixture character on char_list so the code under test can find it
 /// through get_char_world and friends. Ownership moves to the list, exactly as
 /// it does at the real link sites, so cleanup goes through the list rather than

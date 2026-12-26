@@ -208,7 +208,6 @@ void CMud::LoadObjLimits()
 	FILE *fpChar;
 	char strPlr[MAX_INPUT_LENGTH];
 	char chkbuf[MAX_STRING_LENGTH];
-	char temp_player_name[MSL];
 	int i;
 	long temp_bounty;
 	float tempfloat;
@@ -246,11 +245,10 @@ void CMud::LoadObjLimits()
 
 		for (; ;)
 		{
-			int vnum, lastlogin = 0, plevel = 0;
+			int vnum;
 			char *word;
 			OBJ_INDEX_DATA *pObjIndex;
-
-			temp_player_name[0] = '\0';
+			PlayerSectionScan player;
 
 			// A file that ends before its #End -- a zero-byte one, say -- used to
 			// keep this loop reading end-of-file forever and hang the boot.
@@ -267,38 +265,24 @@ void CMud::LoadObjLimits()
 
 			if ( !str_cmp( word, "PLAYER"))
 			{
-				for ( ; ; )
+				ScanPlayerSection(fpChar, player);
+
+				if(player.lastLogin && player.level && player.level < 52 && player.lastLogin + 3456000 < current_time)
 				{
-					word   = fread_word( fpChar );
-					//NOTE: Be careful that occurrences of this word INSIDE role/desc don't fuck it up!
-					//read before/after role/desc and test accordingly
-					if(!str_cmp(word,"Name") && temp_player_name[0] == '\0')
-						sprintf(temp_player_name,"%s",fread_string( fpChar ));
-					if(!str_cmp(word,"Cabal"))
-						cabal_members[cabal_lookup(fread_string(fpChar))]++;
-					if(!str_cmp(word,"LogO") && lastlogin == 0)
-						lastlogin = fread_number(fpChar);
-					if(!str_cmp(word,"Levl"))
-						plevel = fread_number(fpChar);
-					if(!str_cmp(word,"End"))
-						break;
+					Logger.Info("Autodeleting {}.", player.name);
+					delete_char(player.name, true);
+					break;
 				}
 			}
-
-			if(lastlogin && plevel && plevel < 52 && lastlogin + 3456000 < current_time)
-			{
-				Logger.Info("Autodeleting {}.", temp_player_name);
-				delete_char(temp_player_name, true);
-				break;
-			}
-
-			if ( !str_cmp( word, "O") || !str_cmp( word, "OBJECT"))
+			else if ( !str_cmp( word, "O") || !str_cmp( word, "OBJECT"))
 			{
 				word = fread_word(fpChar);
 
-				if (!str_cmp(word, "Vnum"))
+				// A '#' in a description opens a "section" as far as this scan
+				// can tell, so the vnum is read only when a number follows. See
+				// TryReadNumber.
+				if (!str_cmp(word, "Vnum") && TryReadNumber(fpChar, vnum))
 				{
-					vnum = fread_number(fpChar);
 					if ( (get_obj_index(vnum)) != nullptr)
 					{
 						pObjIndex = get_obj_index(vnum);

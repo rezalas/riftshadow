@@ -11,6 +11,8 @@
 #include "../code/db.h"
 #include "../code/recycle.h"
 #include "../code/mem.h"
+#include "../code/magic.h"
+#include "world_fixture.h"
 
 //
 // RUNE_DATA, and the two lists every rune is on at once.
@@ -368,6 +370,91 @@ SCENARIO("a draw that cannot complete applies nothing", "[rune]")
 				// its first bail-out path. Nothing reaches apply_rune, so
 				// rune_list -- which owns applied runes -- stays empty.
 				REQUIRE(GlobalListLength() == 0);
+			}
+		}
+	}
+}
+
+//
+// do_rune draws a spell as a rune, and a rune is a spell written to be drawn:
+// its function takes CastMode::Rune and a target do_rune built by hand -- an
+// object, a direction or a room, never a character. Only stasis wall is one.
+// The gates that were meant to keep every other spell out read the rune masks
+// from fields that hold something else for those spells, so ordinary spells
+// get through, and a spell that expects a character was handed an object and
+// dereferenced the character it did not get.
+//
+// The repair refuses the spells that would do that and nothing else. A spell
+// that never looks at its target still goes through, at twice the caster's
+// level, exactly as it did: that is how the game has always played, and
+// whether it should is not this repair's to decide. The last case pins it.
+//
+
+SCENARIO("a spell drawn as a rune is refused when it needs a character it will not be handed", "[do_rune]")
+{
+	GIVEN("a healer who knows armor, shield and protection, carrying something to draw on")
+	{
+		TestWorld world;
+		TestWorld::WireSkillNumbers();
+		auto room = world.CreateRoom();
+		auto healer = world.CreatePlayer("Scribe", room, CLASS_HEALER);
+		auto item = world.CreateItem("trinket");
+
+		const int armor = skill_lookup("armor");
+		const int shield = skill_lookup("shield");
+		const int protection = skill_lookup("protection");
+
+		REQUIRE(armor > 0);
+		REQUIRE(shield > 0);
+		REQUIRE(protection > 0);
+
+		obj_to_char(item, healer);
+		healer->mana = healer->max_mana = 500;
+
+		for (int sn : {armor, shield, protection})
+		{
+			healer->pcdata->learned[sn] = 100;
+			REQUIRE(get_skill(healer, sn) >= 5);
+		}
+
+		WHEN("they draw armor, which is cast on somebody else")
+		{
+			do_rune(healer, (char *)"armor armor trinket");
+
+			THEN("it is refused, and nothing is spent")
+			{
+				REQUIRE(TestWorld::Heard(healer, "You can't draw that rune."));
+				REQUIRE(healer->mana == 500);
+				REQUIRE(healer->wait == 0);
+			}
+		}
+
+		WHEN("they draw shield, which is cast on oneself but looks for oneself in its target")
+		{
+			do_rune(healer, (char *)"armor shield trinket");
+
+			THEN("it is refused, and nothing is spent")
+			{
+				REQUIRE(TestWorld::Heard(healer, "You can't draw that rune."));
+				REQUIRE_FALSE(is_affected(healer, shield));
+				REQUIRE(healer->mana == 500);
+			}
+		}
+
+		WHEN("they draw protection, which never looks at its target")
+		{
+			do_rune(healer, (char *)"armor protection trinket");
+
+			THEN("it is cast on them at twice their level, as it always has been")
+			{
+				REQUIRE_FALSE(TestWorld::Heard(healer, "You can't draw that rune."));
+				REQUIRE(TestWorld::Heard(healer, "You feel protected."));
+
+				AFFECT_DATA *paf = affect_find(healer->affected, protection);
+
+				REQUIRE(paf != nullptr);
+				REQUIRE(paf->level == healer->level * 2);
+				REQUIRE(healer->mana < 500);
 			}
 		}
 	}

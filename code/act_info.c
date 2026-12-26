@@ -3147,7 +3147,11 @@ void do_who(CHAR_DATA *ch, char *argument)
 	char disp[MAX_STRING_LENGTH];
 	int fAlign = 0, fEthos = 0;
 	bool rgfClass[MAX_CLASS];
-	bool rgfRace[MAX_PC_RACE];
+	// One flag for every race in the table, not just the ones a player can be.
+	// The parser below accepts a race index up to and including MAX_PC_RACE, so
+	// "who avian" set the flag one past the end of an array sized MAX_PC_RACE,
+	// and the filter indexes this with whatever race a character has.
+	std::vector<bool> rgfRace(race_table.size(), false);
 	bool rgfCabal[MAX_CABAL];
 	bool fCriminal= false;
 	bool fClassRestrict= false;
@@ -3169,11 +3173,6 @@ void do_who(CHAR_DATA *ch, char *argument)
 	for (auto iClass = 0; iClass < MAX_CLASS; iClass++)
 	{
 		rgfClass[iClass] = false;
-	}
-
-	for (auto iRace = 0; iRace < MAX_PC_RACE; iRace++)
-	{
-		rgfRace[iRace] = false;
 	}
 
 	for (auto iCabal = 0; iCabal < MAX_CABAL; iCabal++)
@@ -3288,11 +3287,20 @@ void do_who(CHAR_DATA *ch, char *argument)
 					return;
 				}
 
+				// race_lookup answers -1 for a word that is no race, and -1 passes
+				// this test, so every unknown word is taken as a race filter that
+				// matches nobody and the cabal lookup below is never reached. That
+				// is left as it is: reaching the cabal filter would let anyone
+				// list a cabal's members, which is a decision and not a repair.
+				// What is fixed is the write. It used to be made at index -1.
 				auto iRace = race_lookup(arg);
 				if (iRace != 0 && iRace <= MAX_PC_RACE)
 				{
 					fRaceRestrict = true;
-					rgfRace[iRace] = true;
+
+					if (iRace > 0)
+						rgfRace[iRace] = true;
+
 					continue;
 				}
 

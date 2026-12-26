@@ -65,6 +65,11 @@ void substitute_alias(DESCRIPTOR_DATA *d, char *argument)
 		return;
 	}
 
+	// Sized by the input line and not by MAX_STRING_LENGTH: what is built here
+	// is a line for interpret, and every command it reaches was written for one
+	// no longer than the reader produces.
+	static_assert(sizeof(buf) >= MAX_INPUT_LENGTH, "the expanded line is copied into buf");
+
 	sprintf(buf, "%s", argument);
 
 	for (alias = 0; alias < MAX_ALIAS; alias++) /* go through the aliases */
@@ -78,18 +83,26 @@ void substitute_alias(DESCRIPTOR_DATA *d, char *argument)
 
 			if (!strcmp(ch->pcdata->alias[alias], name))
 			{
-				buf[0] = '\0';
+				// The substitution and the rest of the line can each be nearly a
+				// full line, so the two together are built in a string and cut
+				// to what the reader itself would have accepted, which is
+				// MAX_INPUT_LENGTH - 2 characters. They used to be strcat'ed
+				// straight into buf, up to twice its size, and the length test
+				// stood after this block's break, where a substitution never
+				// reached it.
+				std::string expanded = ch->pcdata->alias_sub[alias];
 
-				strcat(buf, ch->pcdata->alias_sub[alias]);
-				strcat(buf, " ");
-				strcat(buf, point);
+				expanded += ' ';
+				expanded += point;
+
+				if (expanded.size() > MAX_INPUT_LENGTH - 2)
+				{
+					send_to_char("Alias substitution too long. Truncated.\r\n", ch);
+					expanded.resize(MAX_INPUT_LENGTH - 2);
+				}
+
+				strcpy(buf, expanded.c_str());
 				break;
-			}
-
-			if (strlen(buf) > MAX_INPUT_LENGTH)
-			{
-				send_to_char("Alias substitution too long. Truncated.\r\n", ch);
-				buf[MAX_INPUT_LENGTH - 1] = '\0';
 			}
 		}
 	}
@@ -105,7 +118,7 @@ void do_alia(CHAR_DATA *ch, [[maybe_unused]] char *argument)
 void do_alias(CHAR_DATA *ch, char *argument)
 {
 	CHAR_DATA *rch;
-	char arg[MAX_INPUT_LENGTH], buf[MAX_STRING_LENGTH];
+	char arg[MAX_INPUT_LENGTH];
 	std::string buffer;
 	int pos;
 	smash_tilde(argument);
@@ -137,8 +150,11 @@ void do_alias(CHAR_DATA *ch, char *argument)
 			if (rch->pcdata->alias[pos] == nullptr || rch->pcdata->alias_sub[pos] == nullptr)
 				break;
 
-			sprintf(buf, "    %s:  %s\n\r", rch->pcdata->alias[pos], rch->pcdata->alias_sub[pos]);
-			send_to_char(buf, ch);
+			// An alias and its substitution can fill an input line between
+			// them, and a line is as long as buf, so the label around them
+			// did not fit. The same goes for the single alias shown below.
+			buffer = fmt::format("    {}:  {}\n\r", rch->pcdata->alias[pos], rch->pcdata->alias_sub[pos]);
+			send_to_char(buffer.c_str(), ch);
 		}
 
 		return;
@@ -159,8 +175,8 @@ void do_alias(CHAR_DATA *ch, char *argument)
 
 			if (!str_cmp(arg, rch->pcdata->alias[pos]))
 			{
-				sprintf(buf, "%s aliases to '%s'.\n\r", rch->pcdata->alias[pos], rch->pcdata->alias_sub[pos]);
-				send_to_char(buf, ch);
+				buffer = fmt::format("{} aliases to '{}'.\n\r", rch->pcdata->alias[pos], rch->pcdata->alias_sub[pos]);
+				send_to_char(buffer.c_str(), ch);
 				return;
 			}
 		}

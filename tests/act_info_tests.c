@@ -81,3 +81,48 @@ SCENARIO("clearing a description leaves one that can still be read", "[do_descri
 		}
 	}
 }
+
+// "who <word>" tries the word as a class, then as a race, then as a cabal. A
+// word that is no race looks up as -1, and the test that was meant to keep the
+// index within the player races let -1 through and one past the end as well,
+// so "who xyzzy" set a flag in front of the array of race flags and "who avian"
+// set one behind it. Both are single bytes of the stack. A plain build cannot
+// see either, so on the old code these fail only under the address sanitizer.
+// What they pin in every build is what the player is shown, which the repair
+// leaves alone: an unknown word still reads as a race nobody is.
+
+SCENARIO("who with a word that is not a player race", "[do_who]")
+{
+	GIVEN("a player, and nobody connected")
+	{
+		TestWorld world;
+		TestWorld::WireSkillNumbers();
+		auto room = world.CreateRoom();
+		auto player = world.CreatePlayer("Curious", room);
+
+		WHEN("they ask who is a race that does not exist")
+		{
+			do_who(player, (char *)"xyzzy");
+
+			THEN("the list is empty, as it is for any race nobody online has")
+			{
+				REQUIRE(TestWorld::Heard(player, "Players found: 0"));
+				REQUIRE_FALSE(TestWorld::Heard(player, "That's not a valid race or cabal."));
+			}
+		}
+
+		WHEN("they ask who is a race only a mob can be")
+		{
+			const int avian = race_lookup("avian");
+
+			REQUIRE(avian == MAX_PC_RACE);
+
+			do_who(player, (char *)"avian");
+
+			THEN("the list is empty")
+			{
+				REQUIRE(TestWorld::Heard(player, "Players found: 0"));
+			}
+		}
+	}
+}

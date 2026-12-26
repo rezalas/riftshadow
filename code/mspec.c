@@ -284,7 +284,7 @@ void create_academy_pet(CHAR_DATA *ch)
 
 void apet_force(CHAR_DATA *ch, const char *cmd, int delay)
 {
-	auto buffer = fmt::format("You feel the irresistible urge to '{}}'.\n\r", cmd);
+	auto buffer = fmt::format("You feel the irresistible urge to '{}'.\n\r", cmd);
 
 	RS.Queue.AddToQueue(delay, "apet_force", "interpret_queue", interpret_queue, ch, std::string(cmd));
 	RS.Queue.AddToQueue(delay, "apet_force", "send_to_char_queue", send_to_char_queue, buffer, ch);

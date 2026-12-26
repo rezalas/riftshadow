@@ -2174,6 +2174,65 @@ bool SkipToSection(FILE *fp)
 	return true;
 }
 
+bool TryReadNumber(FILE *fp, int &number)
+{
+	int c;
+
+	do
+	{
+		c = getc(fp);
+	} while (c != EOF && isspace(c));
+
+	if (c == EOF)
+		return false;
+
+	ungetc(c, fp);
+
+	// No sign is accepted. Nothing these scans read is ever written negative,
+	// and a sign followed by something else is one more way for fread_number
+	// to meet text.
+	if (!isdigit(c))
+		return false;
+
+	number = fread_number(fp);
+	return true;
+}
+
+void ScanPlayerSection(FILE *fp, PlayerSectionScan &scan)
+{
+	for (;;)
+	{
+		char *word = fread_word(fp);
+
+		// This reads the section a word at a time and does not know a key from
+		// the text of a value, so a key word inside a description, a role or an
+		// alias is taken for the key. The numbers are therefore read only when
+		// a number follows: fread_number ends the process on anything else, and
+		// "Levl x" in a description, or an alias named levl, used to stop the
+		// server booting until the file was edited by hand.
+		//
+		// TODO: the scan is still fooled where that is not fatal. Text can set
+		// the level this reports, count the character into a cabal, or end the
+		// section early with the word "end", which leaves the real Cabal and
+		// Levl lines unread. Reading the section by key, as the loader in
+		// save.c does, is the fix.
+		if (!str_cmp(word, "Name") && scan.name[0] == '\0')
+			snprintf(scan.name, sizeof(scan.name), "%s", fread_string(fp));
+
+		if (!str_cmp(word, "Cabal"))
+			cabal_members[cabal_lookup(fread_string(fp))]++;
+
+		if (!str_cmp(word, "LogO") && scan.lastLogin == 0)
+			TryReadNumber(fp, scan.lastLogin);
+
+		if (!str_cmp(word, "Levl"))
+			TryReadNumber(fp, scan.level);
+
+		if (!str_cmp(word, "End"))
+			break;
+	}
+}
+
 /*
  * Read a number from a file.
  */
@@ -3527,9 +3586,11 @@ void do_llimit(CHAR_DATA *ch, [[maybe_unused]] char *argument)
 			{
 				word = fread_word(fpChar);
 
-				if (!str_cmp(word, "Vnum"))
+				// A '#' in a description opens a "section" as far as this scan can
+				// tell, so the vnum is read only when a number follows. See
+				// TryReadNumber.
+				if (!str_cmp(word, "Vnum") && TryReadNumber(fpChar, vnum))
 				{
-					vnum = fread_number(fpChar);
 					if (get_obj_index(vnum) == nullptr)
 					{
 						/*	RS.Logger.Warn("Bad obj vnum in limits: {}",vnum); */

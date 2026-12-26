@@ -3712,7 +3712,14 @@ void do_buy(CHAR_DATA *ch, char *argument)
 		pet = get_char_room(ch, arg);
 		ch->in_room = in_room;
 
-		if (pet == nullptr || !IS_SET(pet->act, ACT_PET))
+		// ACT_PET is a mob's flag, and a player's act flags are a different set
+		// in the same field: bit 8 there is PLR_COLOR, which every new character
+		// has. Without the is_npc test a player passed for stock -- "buy self"
+		// finds the buyer whichever room the lookup runs in, and anybody
+		// standing in the kennel is found by name -- and the sale went on to
+		// create_mobile with the prototype a player does not have, which ends
+		// the process.
+		if (pet == nullptr || !is_npc(pet) || !IS_SET(pet->act, ACT_PET))
 		{
 			send_to_char("Sorry, you can't buy that here.\n\r", ch);
 			return;

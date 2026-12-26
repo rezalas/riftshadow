@@ -439,6 +439,39 @@ SCENARIO("a trainer tries to teach a character a procificiency", "[TrainProficie
 		}
 	}
 
+	// A name that is no proficiency at all looks up as -1, and -1 is also what a
+	// trainer's unused slots hold. The search for "does this trainer teach it"
+	// compared the two and called it a match, at any trainer who teaches fewer
+	// than four, and everything after that indexed the proficiency tables with
+	// -1.
+	GIVEN("a name that is not a proficiency, at a trainer with slots to spare")
+	{
+		WHEN("the function is called")
+		{
+			auto player = new char_data();
+			player->Profs()->SetChar(player);
+			TestHelperSetupPlayerBuffer(player);
+
+			auto trainer = new char_data();
+			TestHelperSetupTrainer(trainer);
+			trainer->pIndexData->profs_taught[0] = 6; // cooking
+			trainer->pIndexData->profs_taught[1] = 7; // firestarting
+			trainer->pIndexData->profs_taught[2] = -1;
+			trainer->pIndexData->profs_taught[3] = -1;
+
+			THEN("a message stating that proficiency isn't trained here")
+			{
+				player->Profs()->TrainProficiency(player, trainer, "train xyz");
+
+				auto result = !str_cmp(Deref(player->desc)->outbuf,"\n\rYou can't study that here.\n\r");
+				REQUIRE(result == true);
+			}
+
+			TestHelperCleanupPlayerObject(trainer);
+			TestHelperCleanupPlayerObject(player);
+		}
+	}
+
 	GIVEN("the character already knows the proficiency")
 	{
 		WHEN("the function is called")

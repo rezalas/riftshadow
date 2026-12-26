@@ -64,6 +64,20 @@ bool IS_IMP(CHAR_DATA *ch)
 
 float calculate_inflation()
 {
+	// total_gold is the Gold setting times the number of characters above level
+	// 30 (update_db_gold), so it is zero on a server that has none yet, or with
+	// the setting at zero. The division below is between two longs, which makes
+	// that a trap and not an infinity: any price lookup -- buy, list, heal,
+	// bounty -- ended the process. With nothing to measure against, prices are
+	// not scaled. do_gold has always made the same test before the same sum,
+	// and like it this takes a negative total, which only a negative setting
+	// can produce and which used to scale prices below their base or below
+	// zero, as nothing to measure against either.
+	if (total_gold <= 0)
+		return 1.00f;
+
+	// TODO: this is an integer division, so the result is 1.0 until players
+	// hold all of the world's gold and 4.0 from then on, never anything between.
 	return 1.00f + 3.00f * (player_gold / total_gold);
 }
 
