@@ -1,4 +1,5 @@
 #include <cstring>
+#include <string>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -312,6 +313,101 @@ SCENARIO("check_playing answers a connection whose buffer overflows on the reply
 				REQUIRE(found);
 				REQUIRE(Deref(connection) == d);
 				REQUIRE(d->closePending);
+			}
+		}
+	}
+}
+
+// The stat allocation prompt is reached before a character has been saved, so
+// nothing about the connection is trusted yet, and it splits its line with
+// one_argument, which copies a word of any length into whatever it is handed.
+// The words used to land in 200-byte buffers while read_from_buffer accepts a
+// line of MAX_INPUT_LENGTH - 2 characters, so one long token wrote thousands
+// of bytes over nanny's frame from a connection that had never logged in.
+//
+// Both tests hand nanny the longest line the reader can produce, through
+// d->incomm, which is how the game loop calls it. Returning at all is the half
+// under test. The assertions are the visible half: the prompt answers the way
+// it answers any other nonsense and the character is left as it was.
+
+namespace
+{
+	/// A fixture player parked at the stat allocation prompt, the way
+	/// CON_CHOOSE_WEAPON leaves a new character: every stat at 12 and points to
+	/// spend. The race is set because the prompt reads the race's stat ceilings.
+	DESCRIPTOR_DATA *ParkAtStatAllocation(CHAR_DATA *player)
+	{
+		DESCRIPTOR_DATA *connection = Deref(player->desc);
+
+		if (connection == nullptr)
+			return nullptr;
+
+		player->race = race_lookup("human");
+
+		for (int stat = STAT_STR; stat < MAX_STATS; stat++)
+			player->perm_stat[stat] = 12;
+
+		player->train = 5;
+		connection->connected = CON_ALLOCATE_STATS;
+		connection->outtop = 0;
+
+		return connection;
+	}
+
+	/// Puts a line where the reader would have put it and runs the login state
+	/// machine over it. The line has to fit, terminator included, which is the
+	/// reader's own limit.
+	void SendLineToNanny(DESCRIPTOR_DATA *connection, const std::string &line)
+	{
+		REQUIRE(line.size() <= MAX_INPUT_LENGTH - 2);
+
+		std::memcpy(connection->incomm, line.c_str(), line.size() + 1);
+		nanny(connection, connection->incomm);
+	}
+}
+
+SCENARIO("the stat allocation prompt takes a word as long as the input line", "[nanny]")
+{
+	GIVEN("a new character at the stat allocation prompt")
+	{
+		TestWorld world;
+		auto room = world.CreateRoom();
+		auto player = world.CreatePlayer("Newcomer", room);
+		auto connection = ParkAtStatAllocation(player);
+
+		REQUIRE(connection != nullptr);
+		REQUIRE(player->race > 0);
+
+		WHEN("the stat name is a single token that fills the line")
+		{
+			SendLineToNanny(connection, std::string(MAX_INPUT_LENGTH - 2, 'x'));
+
+			THEN("it is refused like any other unknown stat, and nothing is spent")
+			{
+				REQUIRE(TestWorld::Heard(player, "That's not a valid choice."));
+				REQUIRE(connection->connected == CON_ALLOCATE_STATS);
+				REQUIRE(player->train == 5);
+
+				for (int stat = STAT_STR; stat < MAX_STATS; stat++)
+					REQUIRE(player->perm_stat[stat] == 12);
+			}
+		}
+
+		WHEN("the stat name is real and the amount is a token that fills the rest of the line")
+		{
+			std::string line = "str ";
+			line.append(MAX_INPUT_LENGTH - 2 - line.size(), 'x');
+
+			SendLineToNanny(connection, line);
+
+			THEN("the amount reads as zero, so the stats are shown again unchanged")
+			{
+				// atoi of a word with no digits is 0, and adding 0 passes every
+				// check below it, so this path ends in show_allocate.
+				REQUIRE(TestWorld::Heard(player, "You have 5 points to allocate."));
+				REQUIRE(connection->connected == CON_ALLOCATE_STATS);
+				REQUIRE(player->train == 5);
+				REQUIRE(player->perm_stat[STAT_STR] == 12);
 			}
 		}
 	}

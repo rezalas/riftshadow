@@ -1282,7 +1282,15 @@ bool write_to_descriptor(int desc, char *txt, int length)
  */
 void nanny(DESCRIPTOR_DATA *d, char *argument)
 {
-	char buf[MAX_STRING_LENGTH], word[200], tword[200], cword[200];
+	char buf[MAX_STRING_LENGTH];
+	// The stat allocation words. one_argument copies a word of any length into
+	// whatever it is handed, and the only bound on a word is the line it came
+	// from: argument is d->incomm, which read_from_buffer fills to at most
+	// MAX_INPUT_LENGTH - 2 characters. These were 200 bytes each, so a single
+	// long token at that prompt, which is reached before any character has been
+	// saved, wrote some 4,400 bytes over this frame. Sized to the line, the copy
+	// cannot outrun the buffer. Don't shrink them without bounding the copy.
+	char word[MAX_INPUT_LENGTH], tword[MAX_INPUT_LENGTH], cword[MAX_INPUT_LENGTH];
 	std::string buffer, namebuf;
 	char arg[MAX_INPUT_LENGTH];
 	CHAR_DATA *ch;

@@ -10,6 +10,8 @@ add_library(TestMain SHARED main.c)
 set_target_properties(TestMain PROPERTIES LINKER_LANGUAGE CXX)
 
 set(TEST_SRC_FILES act_obj_tests.c
+	act_comm_tests.c
+	act_info_tests.c
 	ban_tests.c
 	barred_tests.c
 	entity_storage_tests.c

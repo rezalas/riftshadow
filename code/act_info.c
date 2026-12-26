@@ -4121,10 +4121,14 @@ void do_description(CHAR_DATA *ch, char *argument)
 
 	if (!str_cmp(arg1, "clear"))
 	{
-		if (ch->description)
-			free_pstring(ch->description);
-
-		ch->description = nullptr;
+		// Back to what new_char gives a character: the shared empty string,
+		// never null. A description is indexed without a null test by everyone
+		// who reads it (looking at a character, saving a player), so storing
+		// null here crashed the server for the next person to look at somebody
+		// who had cleared theirs, or at that player's next save. free_pstring
+		// leaves both null and the shared empty string alone.
+		free_pstring(ch->description);
+		ch->description = &str_empty[0];
 
 		send_to_char("Description cleared.\n\r", ch);
 	}
@@ -4203,8 +4207,11 @@ void do_description(CHAR_DATA *ch, char *argument)
 		return;
 	}
 
+	// An empty description reads as none, the same as a missing one. Clearing
+	// used to store null and so ended here with "(None)"; it stores the empty
+	// string now, and this keeps what the player is shown the same.
 	send_to_char("Your description is:\n\r", ch);
-	send_to_char(ch->description ? ch->description : "(None)\n\r", ch);
+	send_to_char(ch->description && ch->description[0] != '\0' ? ch->description : "(None)\n\r", ch);
 }
 
 void do_report(CHAR_DATA *ch, [[maybe_unused]] char *argument)

@@ -1020,41 +1020,40 @@ void do_sing(CHAR_DATA *ch, char *argument)
 
 	check_ooc(ch, argument, "SING");
 
-	char buf[MAX_STRING_LENGTH], buf2[MAX_STRING_LENGTH];
-	for (auto i = 0; i < MAX_STRING_LENGTH; i++)
-	{
-		buf[i] = '\0';
-		buf2[i] = '\0';
-	}
-
 	const int length = !is_npc(ch)
 					  ? strlen(ch->name)
 					  : strlen(ch->short_descr);
 
-	auto copy = argument;
-	int i, j, lines = 1;
+	// The song as the room hears it, and as the singer does. Each '/' starts a
+	// new line, indented to sit under the first one: the width of the singer's
+	// name plus eight columns for a listener, who reads "<name> sings '", and a
+	// flat ten for the singer, who reads "You sing '".
+	//
+	// These are strings and not fixed buffers because the line limit below is
+	// only tested once the whole song has been laid out, and every break adds
+	// twenty characters or so. In MAX_STRING_LENGTH arrays a few hundred slashes
+	// ran off the end before the test was reached, and so did a full input line
+	// with eight breaks, which the limit allows. act() cuts a message to what it
+	// can send, so nothing after this needs the text bounded.
+	std::string heard, sung;
+	int lines = 1;
 
-	for (i = 0; *copy != '\0'; i++)
+	for (auto copy = argument; *copy != '\0'; copy++)
 	{
 		if (*copy == '/')
 		{
 			lines++;
-			strcat(buf, "\n\r");
 
-			for (j = 0; j <= length; j++)
-			{
-				strcat(buf, " ");
-			}
+			heard += "\n\r";
+			heard.append(length + 8, ' ');
 
-			strcat(buf, "       ");
-			i += (j + 8);
+			sung += "\n\r          ";
 		}
 		else
 		{
-			buf[i] = *copy;
+			heard += *copy;
+			sung += *copy;
 		}
-
-		copy++;
 	}
 
 	if (lines > 9)
@@ -1064,27 +1063,6 @@ void do_sing(CHAR_DATA *ch, char *argument)
 	}
 
 	WAIT_STATE(ch, lines * 2);
-
-	buf[i] = '\0';
-
-	copy = argument;
-	for (i = 0; *copy != '\0'; i++)
-	{
-		if (*copy == '/')
-		{
-			lines++;
-			strcat(buf2, "\n\r          ");
-			i += 11;
-		}
-		else
-		{
-			buf2[i] = *copy;
-		}
-
-		copy++;
-	}
-
-	buf2[i] = '\0';
 
 	std::string buffer3;
 	for (auto victim = ch->in_room->people; victim; victim = victim->next_in_room)
@@ -1097,7 +1075,7 @@ void do_sing(CHAR_DATA *ch, char *argument)
 			}
 			else
 			{
-				buffer3 = fmt::format("$n sings '{}{}{}'", get_char_color(victim, "song"), buf, END_COLOR(victim));
+				buffer3 = fmt::format("$n sings '{}{}{}'", get_char_color(victim, "song"), heard, END_COLOR(victim));
 				act(buffer3.c_str(), ch, nullptr, victim, TO_VICT);
 
 				if (is_affected(victim, gsn_word_of_command) && strstr(argument, victim->pcdata->command[0]))
@@ -1106,7 +1084,7 @@ void do_sing(CHAR_DATA *ch, char *argument)
 		}
 	}
 
-	buffer3 = fmt::format("You sing '{}{}{}'", get_char_color(ch, "song"), buf2, END_COLOR(ch));
+	buffer3 = fmt::format("You sing '{}{}{}'", get_char_color(ch, "song"), sung, END_COLOR(ch));
 	act(buffer3.c_str(), ch, nullptr, nullptr, TO_CHAR);
 }
 
