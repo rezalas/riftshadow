@@ -580,3 +580,136 @@ SCENARIO("the pager shows a text a page at a time", "[show_string]")
 		}
 	}
 }
+
+// read_from_buffer takes one line out of what a connection has sent and makes
+// it the next command. The line it hands over is held to MAX_INPUT_LINE
+// characters, which is shorter than the buffer it is put in: see comm.h for
+// why. Until that limit there was only the size of the buffer, and that is the
+// same size as the buffer most commands format their output in.
+
+namespace
+{
+	/// A connection with a pipe for a socket, so that what read_from_buffer
+	/// writes straight to the socket can be read back.
+	class PipedConnection
+	{
+	public:
+		PipedConnection()
+		{
+			int ends[2] = {-1, -1};
+
+			if (pipe(ends) == 0)
+			{
+				readEnd = ends[0];
+				writeEnd = ends[1];
+				fcntl(readEnd, F_SETFL, O_NONBLOCK);
+			}
+
+			connection = std::make_unique<descriptor_data>();
+			connection->descriptor = writeEnd;
+		}
+
+		~PipedConnection()
+		{
+			if (readEnd >= 0)
+				close(readEnd);
+
+			if (writeEnd >= 0)
+				close(writeEnd);
+		}
+
+		PipedConnection(const PipedConnection &) = delete;
+		PipedConnection &operator=(const PipedConnection &) = delete;
+
+		/// Puts text in the input buffer, as read_from_descriptor would.
+		void Receive(const std::string &text)
+		{
+			REQUIRE(text.size() < sizeof(connection->inbuf));
+			strcpy(connection->inbuf, text.c_str());
+		}
+
+		/// Everything written to the socket since the last call.
+		std::string SentToSocket()
+		{
+			std::string sent;
+			char block[256];
+
+			for (ssize_t got = read(readEnd, block, sizeof(block)); got > 0; got = read(readEnd, block, sizeof(block)))
+				sent.append(block, got);
+
+			return sent;
+		}
+
+		std::unique_ptr<descriptor_data> connection;
+		int readEnd = -1;
+		int writeEnd = -1;
+	};
+}
+
+SCENARIO("a line of input is held to the longest line the game accepts", "[read_from_buffer]")
+{
+	GIVEN("a connection")
+	{
+		PipedConnection piped;
+		DESCRIPTOR_DATA *d = piped.connection.get();
+
+		REQUIRE(piped.writeEnd >= 0);
+
+		WHEN("it sends a short line, and another after it")
+		{
+			piped.Receive("look north\n\rsay hello\n\r");
+			read_from_buffer(d);
+
+			THEN("the first line is the command, and the second waits")
+			{
+				REQUIRE(std::string(d->incomm) == "look north");
+				REQUIRE(std::string(d->inbuf) == "say hello\n\r");
+				REQUIRE(piped.SentToSocket().empty());
+			}
+		}
+
+		WHEN("it sends a line of exactly the longest length")
+		{
+			const std::string line(MAX_INPUT_LINE, 'a');
+
+			piped.Receive(line + "\n\r");
+			read_from_buffer(d);
+
+			THEN("all of it is the command, and nothing is said")
+			{
+				REQUIRE(std::string(d->incomm) == line);
+				REQUIRE(piped.SentToSocket().empty());
+			}
+		}
+
+		WHEN("it sends a line one character longer than that")
+		{
+			const std::string line(MAX_INPUT_LINE + 1, 'a');
+
+			piped.Receive(line + "\n\r");
+			read_from_buffer(d);
+
+			THEN("the command is the front of it, and the sender is told")
+			{
+				REQUIRE(std::string(d->incomm) == line.substr(0, MAX_INPUT_LINE));
+				REQUIRE(piped.SentToSocket() == "Line too long.\n\r");
+			}
+		}
+
+		WHEN("it sends a line as long as the buffer a line is held in")
+		{
+			// What the reader accepted before it had a limit of its own.
+			const std::string line(MAX_INPUT_LENGTH - 2, 'a');
+
+			piped.Receive(line + "\n\r");
+			read_from_buffer(d);
+
+			THEN("the command is cut to the longest line, which leaves room in front of it in any buffer")
+			{
+				REQUIRE(strlen(d->incomm) == MAX_INPUT_LINE);
+				REQUIRE(strlen(d->incomm) + 512 == MAX_STRING_LENGTH);
+				REQUIRE(piped.SentToSocket() == "Line too long.\n\r");
+			}
+		}
+	}
+}

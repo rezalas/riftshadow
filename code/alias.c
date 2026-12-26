@@ -86,19 +86,23 @@ void substitute_alias(DESCRIPTOR_DATA *d, char *argument)
 				// The substitution and the rest of the line can each be nearly a
 				// full line, so the two together are built in a string and cut
 				// to what the reader itself would have accepted, which is
-				// MAX_INPUT_LENGTH - 2 characters. They used to be strcat'ed
+				// MAX_INPUT_LINE characters. An alias is the one thing that
+				// makes a line longer after it has been read, so cutting
+				// anywhere past that would hand the commands a longer line
+				// than the reader lets anybody type. They used to be strcat'ed
 				// straight into buf, up to twice its size, and the length test
 				// stood after this block's break, where a substitution never
 				// reached it.
+				const size_t longest = MAX_INPUT_LINE;
 				std::string expanded = ch->pcdata->alias_sub[alias];
 
 				expanded += ' ';
 				expanded += point;
 
-				if (expanded.size() > MAX_INPUT_LENGTH - 2)
+				if (expanded.size() > longest)
 				{
 					send_to_char("Alias substitution too long. Truncated.\r\n", ch);
-					expanded.resize(MAX_INPUT_LENGTH - 2);
+					expanded.resize(longest);
 				}
 
 				strcpy(buf, expanded.c_str());

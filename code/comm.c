@@ -473,7 +473,12 @@ void read_from_buffer(DESCRIPTOR_DATA *d)
 	 */
 	for (i = 0, k = 0; d->inbuf[i] != '\n' && d->inbuf[i] != '\r'; i++)
 	{
-		if (k >= MAX_INPUT_LENGTH - 2)
+		// MAX_INPUT_LINE and not the size of incomm: see comm.h for why a line
+		// is held shorter than the buffer it is read into. This was
+		// MAX_INPUT_LENGTH - 2.
+		static_assert(MAX_INPUT_LINE <= MAX_INPUT_LENGTH - 2, "incomm also holds a terminator");
+
+		if (k >= MAX_INPUT_LINE)
 		{
 			write_to_descriptor(d->descriptor, "Line too long.\n\r", 0);
 
@@ -1290,8 +1295,9 @@ void nanny(DESCRIPTOR_DATA *d, char *argument)
 	char buf[MAX_STRING_LENGTH];
 	// The stat allocation words. one_argument copies a word of any length into
 	// whatever it is handed, and the only bound on a word is the line it came
-	// from: argument is d->incomm, which read_from_buffer fills to at most
-	// MAX_INPUT_LENGTH - 2 characters. These were 200 bytes each, so a single
+	// from: argument is d->incomm, which read_from_buffer filled to
+	// MAX_INPUT_LENGTH - 2 characters when this was written and fills to
+	// MAX_INPUT_LINE now. These were 200 bytes each, so a single
 	// long token at that prompt, which is reached before any character has been
 	// saved, wrote some 4,400 bytes over this frame. Sized to the line, the copy
 	// cannot outrun the buffer. Don't shrink them without bounding the copy.

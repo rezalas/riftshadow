@@ -21,8 +21,14 @@
 
 namespace
 {
-	/// The longest line read_from_buffer hands over.
+	/// The longest text the buffers a line is held in have room for. The
+	/// reader accepts less than this now (MAX_INPUT_LINE), but the alias code
+	/// is handed its line in one of those buffers and has to be safe for all of
+	/// it, so that is the length these tests are built from.
 	constexpr size_t LongestLine = MAX_INPUT_LENGTH - 2;
+
+	/// What an expansion is cut to: the longest line the reader accepts.
+	constexpr size_t LongestAccepted = MAX_INPUT_LINE;
 
 	/// Gives the player one alias, the way do_alias stores it.
 	void GiveAlias(CHAR_DATA *player, const char *word, const std::string &substitution)
@@ -90,8 +96,8 @@ SCENARIO("an alias expansion is cut to the length of an input line", "[substitut
 		auto room = world.CreateRoom();
 		auto player = world.CreatePlayer("Longhand", room);
 
-		// "alias a <substitution>" has to fit on a line itself.
-		std::string substitution = "say " + std::string(LongestLine - std::strlen("alias a ") - 4, 'b');
+		// "alias a <substitution>" has to fit on a line the reader accepts.
+		std::string substitution = "say " + std::string(LongestAccepted - std::strlen("alias a ") - 4, 'b');
 
 		GiveAlias(player, "a", substitution);
 
@@ -103,8 +109,8 @@ SCENARIO("an alias expansion is cut to the length of an input line", "[substitut
 			THEN("the player is told, and what runs is the front of the expansion")
 			{
 				REQUIRE(TestWorld::Heard(player, "Alias substitution too long. Truncated."));
-				REQUIRE(queued.size() == LongestLine);
-				REQUIRE(queued == (substitution + " " + rest).substr(0, LongestLine));
+				REQUIRE(queued.size() == LongestAccepted);
+				REQUIRE(queued == (substitution + " " + rest).substr(0, LongestAccepted));
 			}
 		}
 

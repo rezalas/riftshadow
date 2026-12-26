@@ -120,6 +120,30 @@ void close_socket (DESCRIPTOR_DATA *dclose);
  */
 void ClosePendingConnections ();
 bool read_from_descriptor (DESCRIPTOR_DATA *d);
+
+/// The longest line read_from_buffer accepts from a connection, in characters.
+/// A longer one is cut here and its sender is told "Line too long."
+///
+/// It is shorter than MAX_INPUT_LENGTH on purpose. MAX_INPUT_LENGTH is the size
+/// of the buffers a line is held in, and it is the same number as
+/// MAX_STRING_LENGTH, the size of the buffer nearly every command formats its
+/// output in. For as long as a line could fill the first, any command that
+/// copied the line into the second with a name or a few words in front of it
+/// wrote past the end by the length of what was in front. The commands known
+/// to do that build their text in strings now. This is for the ones nobody has
+/// found: a line this much shorter leaves 512 bytes for whatever goes in front
+/// of it.
+///
+/// It bounds what is typed and nothing else, so nothing may lean on it:
+///  - text that grows after it is read (a pmote, a formatted description) or is
+///    kept and added to (a description, a role, missed tells) is not held to it;
+///  - a buffer that takes a line, or a word of one, is still sized
+///    MAX_INPUT_LENGTH, because that is what the code filling it is bounded by.
+///
+/// substitute_alias cuts to the same number, since an alias is the one thing
+/// that makes a line longer after it has been read.
+constexpr int MAX_INPUT_LINE = 4096;
+
 /*
  * Transfer one line from input buffer to input line.
  */
