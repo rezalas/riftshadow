@@ -1,3 +1,5 @@
+#include <string>
+
 #include "catch.hpp"
 #include "../code/entity/handles.h"
 #include "../code/act_obj.h"
@@ -737,6 +739,34 @@ SCENARIO("embalm reads the name of what to embalm, whatever its length", "[do_em
 			THEN("they are told it is not there")
 			{
 				REQUIRE(TestWorld::Heard(necromancer, "You don't have that item to embalm."));
+			}
+		}
+	}
+}
+
+// demand read the character's skill out of pcdata on its way to asking whether
+// the character was a mob.
+
+SCENARIO("a mob is made to demand something", "[do_demand]")
+{
+	TestWorld::WireSkillNumbers();
+
+	GIVEN("a mob and somebody to demand from")
+	{
+		TestWorld world;
+		auto room = world.CreateRoom();
+		auto mob = world.CreateMob("brute", room);
+		auto victim = world.CreatePlayer("Victim", room);
+
+		WHEN("it is given the command")
+		{
+			std::string line = "purse victim";
+
+			do_demand(mob, line.data());
+
+			THEN("nothing happens")
+			{
+				REQUIRE(std::string(TestWorld::Output(victim)).empty());
 			}
 		}
 	}

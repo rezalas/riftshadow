@@ -302,6 +302,9 @@ void init_descriptor(int control)
 	/*
 	 * Send the greeting.
 	 */
+	// If there is one. LoadGreetingScreen only warns when the banner file is
+	// missing, and leaves this null; the first connection then read through it.
+	if (help_greeting != nullptr)
 	{
 		if (help_greeting[0] == '.')
 			write_to_buffer(dnew, help_greeting + 1, 0);
@@ -1372,6 +1375,23 @@ void nanny(DESCRIPTOR_DATA *d, char *argument)
 			// a name of a dead char. Better practice is to notify them to
 			// choose again vs 'spanking' them and closing the connection.
 				write_to_buffer(d, "This char is dead, choose another name: ", 0);
+				return;
+			}
+
+			// Looked at before it is read. A save that was cut short is not a
+			// file the loader can be let loose on: depending on where it ends,
+			// the readers exit the game, wait for ever for a line break, or
+			// hand back nothing where a string was expected, and all of that
+			// happens here, at the name prompt, before any password. Nor may
+			// it be treated as no file at all, or the name would be offered as
+			// a new character and the first save would write over what is
+			// left. So the connection is told, and closed.
+			if (player_file_state(argument) == PlayerFileState::Damaged)
+			{
+				RS.Logger.Warn("nanny: player file for {} is incomplete; login refused.", argument);
+				write_to_buffer(d, "That character's file is damaged and cannot be loaded.\n\r"
+					"Please let an immortal know.\n\r", 0);
+				close_socket(d);
 				return;
 			}
 

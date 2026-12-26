@@ -201,6 +201,12 @@ char fread_letter (FILE *fp);
 /// @param fp The file to read.
 /// @return Whether a section marker was found.
 bool SkipToSection (FILE *fp);
+
+/// Whether nothing but blank space is left in the file. If something is, the
+/// reader is left on it. For the scans of player files: fread_word does not
+/// stop at the end of a file, it fills its buffer with end-of-file and ends the
+/// game, so a scan asks this before it asks for a word.
+bool AtEndOfFile (FILE *fp);
 int fread_number (FILE *fp);
 /// Reads the number that comes next in the file, when a number is what comes
 /// next. For the scans that pick key words out of a player file without knowing

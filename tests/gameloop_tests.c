@@ -1,3 +1,5 @@
+#include <string>
+
 #include "catch.hpp"
 #include <cstring>
 #include <memory>
@@ -6,6 +8,7 @@
 #include "../code/entity/descriptor_data.h"
 #include "../code/entity/pc_data.h"
 #include "../code/gameloop.h"
+#include "../code/interp.h"
 #include "../code/merc.h"
 #include "../code/recycle.h"
 #include "world_fixture.h"
@@ -213,6 +216,63 @@ SCENARIO("a command that closes its own connection", "[gameloop][lifetime]")
 				REQUIRE(strcmp(d->inbuf, "disconn -1\n") == 0);
 				REQUIRE(d->incomm[0] == '\0');
 				REQUIRE(Deref(player->desc) == d);
+			}
+		}
+	}
+}
+
+// A player's queued commands are kept in pcdata, with a count of how many
+// there are. Running one takes it off the front and counts down. The command
+// that is run can empty the queue itself -- "qc" does, and it can ride in on
+// the end of another command -- and then the count went below nought, and the
+// next command to be queued was written in front of the array.
+
+SCENARIO("a queued command that empties the queue", "[gameloop][queue]")
+{
+	GIVEN("a playing character whose one queued command has already cleared the queue")
+	{
+		TestWorld world;
+		ROOM_INDEX_DATA *room = world.CreateRoom();
+		CHAR_DATA *player = world.CreatePlayer("Tester", room);
+		DESCRIPTOR_DATA *d = Deref(player->desc);
+		ListedConnection listed(d, true);
+
+		// What the queue looks like at the moment the game loop comes back
+		// from running a command that called clear_cmd_queue: still marked as
+		// pending for this pulse, and holding nothing.
+		player->wait = 0;
+		player->pcdata->pending = true;
+		player->pcdata->write_next = 0;
+		snprintf(player->pcdata->queue[0], sizeof(player->pcdata->queue[0]), "qc");
+
+		WHEN("the game loop runs it")
+		{
+			ProcessConnectionInput(d);
+
+			THEN("the count stays at nought")
+			{
+				REQUIRE(TestWorld::Heard(player, "Command queue cleared."));
+				REQUIRE(player->pcdata->write_next == 0);
+				REQUIRE_FALSE(player->pcdata->pending);
+			}
+		}
+	}
+
+	GIVEN("a mob, which has no queue")
+	{
+		TestWorld world;
+		ROOM_INDEX_DATA *room = world.CreateRoom();
+		CHAR_DATA *mob = world.CreateMob("drone", room);
+
+		WHEN("it is handed the command that clears one")
+		{
+			std::string line = "qc";
+
+			interpret(mob, line.data());
+
+			THEN("nothing happens")
+			{
+				REQUIRE(mob->pcdata == nullptr);
 			}
 		}
 	}

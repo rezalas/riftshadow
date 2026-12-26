@@ -1,3 +1,5 @@
+#include <string>
+
 #include "catch.hpp"
 #include "../code/merc.h"
 #include "../code/handler.h"
@@ -3126,6 +3128,40 @@ SCENARIO("looking up a wear location that is not in the table", "[wear_locations
 		{
 			REQUIRE(flag_lookup("wield", wear_locations) == wear_index(WEAR_WIELD));
 			REQUIRE(flag_lookup("hold", wear_locations) == wear_index(WEAR_HOLD));
+		}
+	}
+}
+
+// Beauty is kept in pcdata, and an affect that changes it can land on a mob.
+
+SCENARIO("an affect that changes beauty lands on a mob", "[affect_modify]")
+{
+	GIVEN("a mob and a player")
+	{
+		TestWorld world;
+		auto room = world.CreateRoom();
+		auto mob = world.CreateMob("statue", room);
+		auto player = world.CreatePlayer("Vain", room);
+
+		AFFECT_DATA af;
+
+		init_affect(&af);
+		af.where = TO_AFFECTS;
+		af.location = APPLY_BEAUTY;
+		af.modifier = 2;
+
+		player->pcdata->beauty = 5;
+
+		WHEN("the affect is applied to each")
+		{
+			affect_modify(mob, &af, true);
+			affect_modify(player, &af, true);
+
+			THEN("the player's beauty changes, and the mob has none to change")
+			{
+				REQUIRE(player->pcdata->beauty == 7);
+				REQUIRE(mob->pcdata == nullptr);
+			}
 		}
 	}
 }

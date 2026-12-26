@@ -55,6 +55,13 @@ void substitute_alias(DESCRIPTOR_DATA *d, char *argument)
 
 	ch = Deref(d->original) ? Deref(d->original) : Deref(d->character);
 
+	// A connection in the playing state has a character, and nothing here has
+	// been seen to arrive without one. But is_npc answers false for nobody,
+	// which sent nobody straight on to the read of its pcdata; and the line is
+	// run for d->character, which is a second handle and is asked separately.
+	if (ch == nullptr || Deref(d->character) == nullptr)
+		return;
+
 	if (is_npc(ch)
 		|| ch->pcdata->alias[0] == nullptr
 		|| !str_prefix("alias", argument)

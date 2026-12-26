@@ -1,3 +1,4 @@
+#include <unistd.h>
 #include <cstring>
 #include <string>
 
@@ -443,5 +444,137 @@ SCENARIO("reading a string from a file", "[fread_string]")
 		{
 			REQUIRE(ReadString(text + "~") == text);
 		}
+	}
+}
+
+// fread_to_eol skips the rest of a line. A file that stops in the middle of a
+// line has no line break left to find, and it went on asking for one for ever:
+// a player file cut short inside a line the loader did not recognize hung the
+// game at the name prompt.
+
+SCENARIO("skipping to the end of a line", "[fread_to_eol]")
+{
+	GIVEN("a file with two lines")
+	{
+		FILE *fp = FileHolding("first line\nsecond\n");
+
+		THEN("the reader is left at the start of the second")
+		{
+			fread_to_eol(fp);
+			REQUIRE(std::string(fread_word(fp)) == "second");
+		}
+
+		fclose(fp);
+	}
+
+	GIVEN("a file that stops in the middle of a line")
+	{
+		FILE *fp = FileHolding("no end to this li");
+
+		THEN("the skip ends with the file")
+		{
+			// What this guards against never returns. The alarm ends the
+			// process if the call has not come back in ten seconds.
+			alarm(10);
+			fread_to_eol(fp);
+			alarm(0);
+
+			REQUIRE(feof(fp));
+		}
+
+		fclose(fp);
+	}
+}
+
+// The boot scan reads every player file. One that was cut short inside its
+// player section has no End for the scan to stop at and no more words either,
+// and the word reader does not stop at the end of a file: it fills its buffer
+// with end-of-file and ends the process. At boot, that kept the server from
+// starting until the file was repaired by hand.
+
+SCENARIO("the boot scan of a player section that was cut short", "[ScanPlayerSection][AtEndOfFile]")
+{
+	GIVEN("a section that stops after a key, with its number missing")
+	{
+		FILE *fp = FileHolding("Name Tester~\nLogO 1700000000\nLevl ");
+		PlayerSectionScan scan;
+
+		ScanPlayerSection(fp, scan);
+
+		THEN("what was there is found, and the scan ends with the file")
+		{
+			REQUIRE(strcmp(scan.name, "Tester") == 0);
+			REQUIRE(scan.lastLogin == 1700000000);
+			REQUIRE(scan.level == 0);
+			REQUIRE(AtEndOfFile(fp));
+		}
+
+		fclose(fp);
+	}
+
+	GIVEN("a section that stops in the middle of a name")
+	{
+		FILE *fp = FileHolding("Name Test");
+		PlayerSectionScan scan;
+
+		ScanPlayerSection(fp, scan);
+
+		THEN("there is no name, and the scan ends with the file")
+		{
+			REQUIRE(scan.name[0] == '\0');
+			REQUIRE(AtEndOfFile(fp));
+		}
+
+		fclose(fp);
+	}
+
+	GIVEN("a section that is nothing at all")
+	{
+		FILE *fp = FileHolding("\n  \n");
+		PlayerSectionScan scan;
+
+		ScanPlayerSection(fp, scan);
+
+		THEN("the scan ends with the file")
+		{
+			REQUIRE(scan.name[0] == '\0');
+			REQUIRE(AtEndOfFile(fp));
+		}
+
+		fclose(fp);
+	}
+}
+
+SCENARIO("asking whether anything is left in a file", "[AtEndOfFile]")
+{
+	GIVEN("a file with a word after some blank space")
+	{
+		// The line break after the word matters: fread_word, which reads it
+		// back below, does not stop at the end of a file.
+		FILE *fp = FileHolding("  \n\t word\n");
+
+		THEN("it is not at its end, and the word is still there to read")
+		{
+			REQUIRE_FALSE(AtEndOfFile(fp));
+			REQUIRE(std::string(fread_word(fp)) == "word");
+			REQUIRE(AtEndOfFile(fp));
+		}
+
+		fclose(fp);
+	}
+
+	GIVEN("a file of blank space, and an empty one")
+	{
+		FILE *blank = FileHolding(" \n\r\n ");
+		FILE *empty = FileHolding("");
+
+		THEN("both are at their end")
+		{
+			REQUIRE(AtEndOfFile(blank));
+			REQUIRE(AtEndOfFile(empty));
+		}
+
+		fclose(blank);
+		fclose(empty);
 	}
 }

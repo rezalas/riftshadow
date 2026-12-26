@@ -268,6 +268,18 @@ void clean_mud()
 		{
 			strcpy(&tbuf[0], pname.c_str());
 
+			// This loop removes the database row of a player who has no file.
+			// A file that is there and damaged is not no file: load_char_obj
+			// will not read it and says so by answering false, and taking
+			// that for "gone" would delete the row of somebody whose file
+			// wants repairing. The row would not come back with the repair,
+			// since saving only ever updates it.
+			if (player_file_state(tbuf) == PlayerFileState::Damaged)
+			{
+				RS.Logger.Warn("clean: player file for {} is incomplete; its record is kept.", pname);
+				continue;
+			}
+
 			if (!load_char_obj(d, tbuf))
 			{
 				players.RemoveByName(pname);
@@ -1428,10 +1440,13 @@ void do_credits(CHAR_DATA *ch, char *argument)
 void bounty_credit(CHAR_DATA *ch, int credit)
 {
 	char buf[300], buf2[300], blog[500];
-	int i, old_credit = ch->pcdata->bounty_credits;
+	int i;
 
 	if (is_npc(ch))
 		return;
+
+	// Read after the test above, not in the declarations before it.
+	int old_credit = ch->pcdata->bounty_credits;
 
 	sprintf(buf, "You receive %i bounty credits for your kill!\n\r", credit);
 	send_to_char(buf, ch);

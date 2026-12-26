@@ -45,6 +45,7 @@
 #include "merc.h"
 #include "persisted_enum.h"
 #include "db.h"
+#include "save.h"
 #include "db2.h"
 #include "entity/handles.h"
 #include "rift.h"
@@ -2174,6 +2175,22 @@ bool SkipToSection(FILE *fp)
 	return true;
 }
 
+bool AtEndOfFile(FILE *fp)
+{
+	int c;
+
+	do
+	{
+		c = getc(fp);
+	} while (c != EOF && isspace(c));
+
+	if (c == EOF)
+		return true;
+
+	ungetc(c, fp);
+	return false;
+}
+
 bool TryReadNumber(FILE *fp, int &number)
 {
 	int c;
@@ -2202,6 +2219,14 @@ void ScanPlayerSection(FILE *fp, PlayerSectionScan &scan)
 {
 	for (;;)
 	{
+		// A save that was cut short inside this section has no End for the
+		// loop to stop at, and no more words either. fread_word does not stop
+		// at the end of a file: it fills its buffer and ends the game, which
+		// here is the boot, so one truncated player file kept the server from
+		// starting.
+		if (AtEndOfFile(fp))
+			break;
+
 		char *word = fread_word(fp);
 
 		// This reads the section a word at a time and does not know a key from
@@ -2216,11 +2241,22 @@ void ScanPlayerSection(FILE *fp, PlayerSectionScan &scan)
 		// section early with the word "end", which leaves the real Cabal and
 		// Levl lines unread. Reading the section by key, as the loader in
 		// save.c does, is the fix.
+		// fread_string answers null when the file runs out inside the string.
 		if (!str_cmp(word, "Name") && scan.name[0] == '\0')
-			snprintf(scan.name, sizeof(scan.name), "%s", fread_string(fp));
+		{
+			const char *name = fread_string(fp);
+
+			if (name != nullptr)
+				snprintf(scan.name, sizeof(scan.name), "%s", name);
+		}
 
 		if (!str_cmp(word, "Cabal"))
-			cabal_members[cabal_lookup(fread_string(fp))]++;
+		{
+			char *cabal = fread_string(fp);
+
+			if (cabal != nullptr)
+				cabal_members[cabal_lookup(cabal)]++;
+		}
 
 		if (!str_cmp(word, "LogO") && scan.lastLogin == 0)
 			TryReadNumber(fp, scan.lastLogin);
@@ -2596,10 +2632,17 @@ void fread_to_eol(FILE *fp)
 {
 	char c;
 
+	// To the end of the line, or of the file. A file that stops in the middle
+	// of a line has no line break left to find, and this used to go on asking
+	// for one for ever. The end of the file reads as EOF each time it is asked
+	// for; c is a char, so that is compared as one.
 	do
 	{
 		c = getc(fp);
-	} while (c != '\n' && c != '\r');
+	} while (c != '\n' && c != '\r' && !feof(fp));
+
+	if (feof(fp))
+		return;
 
 	do
 	{
@@ -2646,6 +2689,10 @@ char *fread_word(FILE *fp)
 			return word;
 		}
 	}
+
+	// The loop above filled the buffer without ending it, and the message
+	// below reads it as a string.
+	word[MAX_INPUT_LENGTH - 1] = '\0';
 
 	RS.Logger.Error("Fread_word: word too long [{}].", word);
 	exit(1);
@@ -3562,6 +3609,14 @@ void do_llimit(CHAR_DATA *ch, [[maybe_unused]] char *argument)
 		if (!str_cmp(strPlr, chkbuf))
 			break; /* Exit if == Zzz.plr file */
 
+		// As at boot: a save that was cut short is left out, because the
+		// readers below end the game on one.
+		if (player_file_state_at(strPlr) == PlayerFileState::Damaged)
+		{
+			RS.Logger.Warn("Do_llimit: {} is incomplete; left out of the limits.", strPlr);
+			continue;
+		}
+
 		fpChar = fopen(strPlr, "r");
 		if (fpChar == nullptr)
 		{
@@ -3583,6 +3638,13 @@ void do_llimit(CHAR_DATA *ch, [[maybe_unused]] char *argument)
 				break;
 			}
 
+			// The file can stop on the '#' itself, or anywhere after it.
+			if (AtEndOfFile(fpChar))
+			{
+				RS.Logger.Warn("Do_llimit: {} ends inside a section.", strPlr);
+				break;
+			}
+
 			word = fread_word(fpChar);
 
 			if (!str_cmp(word, "End"))
@@ -3590,6 +3652,12 @@ void do_llimit(CHAR_DATA *ch, [[maybe_unused]] char *argument)
 
 			if (!str_cmp(word, "O") || !str_cmp(word, "OBJECT"))
 			{
+				if (AtEndOfFile(fpChar))
+				{
+					RS.Logger.Warn("Do_llimit: {} ends inside a section.", strPlr);
+					break;
+				}
+
 				word = fread_word(fpChar);
 
 				// A '#' in a description opens a "section" as far as this scan can

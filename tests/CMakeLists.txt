@@ -24,6 +24,7 @@ set(TEST_SRC_FILES act_obj_tests.c
 	bug_tests.c
 	cabal_tests.c
 	comm_tests.c
+	config_tests.c
 	class_tests.c
 	db_tests.c
 	devextra_tests.c
@@ -42,6 +43,7 @@ set(TEST_SRC_FILES act_obj_tests.c
 	misc_tests.c
 	mprog_tests.c
 	mspec_tests.c
+	mud_tests.c
 	necro_tests.c
 	note_tests.c
 	pathfind_tests.c
@@ -58,6 +60,7 @@ set(TEST_SRC_FILES act_obj_tests.c
 	player_tests.c
 	prof_tests.c
 	quest_tests.c
+	save_tests.c
 	queue_tests.c
 	rune_tests.c
 	spell_target_tests.c

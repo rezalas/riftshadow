@@ -13,10 +13,12 @@ private:
 	const char* _FilePath;
 	bool loaded;
 	void Load();
+	[[noreturn]] void Fail(const char* key, const char* problem);
 	//void SaveSettings();
 public:
 	Config(const char* file = "../config.json");
 	std::string GetValue(const char* key);
+	long GetNumber(const char* key);
 	DbConnection GetDbConnection(const char* key);
 	bool isLoaded();
 };

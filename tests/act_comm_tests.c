@@ -8,6 +8,7 @@
 #include "../code/merc.h"
 #include "../code/rift.h"
 #include "../code/tables.h"
+#include "scratch_root.h"
 #include "world_fixture.h"
 
 // do_sing breaks a song into lines at each '/', and every break grows the text:
@@ -150,74 +151,17 @@ SCENARIO("a song cannot outgrow the room it is built in", "[do_sing]")
 
 namespace
 {
-	/// The game finds its files from one root, read from RIFT_ROOT the first
-	/// time anything asks for a path. pray appends to a log under that root, and
-	/// the one in the source tree is a tracked file, so this binary is pointed
-	/// at an empty directory of its own before anything asks. A test that is
-	/// about to write through the root checks that the redirection took.
-	class ScratchRoot
-	{
-	public:
-		ScratchRoot()
-		{
-			// This runs before main, where an exception would end the binary
-			// with no report from any test in it. So nothing here throws: a
-			// failure leaves path empty, and the test that needs the directory
-			// says so.
-			std::error_code failed;
-			auto temp = std::filesystem::temp_directory_path(failed);
-
-			if (failed)
-				return;
-
-			auto pattern = (temp / "rift-act-comm-XXXXXX").string();
-
-			if (mkdtemp(pattern.data()) == nullptr)
-				return;
-
-			std::filesystem::create_directory(std::filesystem::path(pattern) / "logs", failed);
-
-			if (failed || setenv("RIFT_ROOT", pattern.c_str(), 1) != 0)
-				return;
-
-			path = pattern;
-		}
-
-		~ScratchRoot()
-		{
-			std::error_code ignored;
-
-			if (!path.empty())
-				std::filesystem::remove_all(path, ignored);
-		}
-
-		ScratchRoot(const ScratchRoot &) = delete;
-		ScratchRoot &operator=(const ScratchRoot &) = delete;
-
-		/// Everything pray has written to its log under the scratch root, or
-		/// nothing if there is no log.
-		std::string PrayerLog() const
-		{
-			std::string text;
-			FILE *log = fopen((path + "/logs/prays.txt").c_str(), "r");
-
-			if (log == nullptr)
-				return text;
-
-			char block[4096];
-
-			for (size_t got = fread(block, 1, sizeof(block), log); got > 0; got = fread(block, 1, sizeof(block), log))
-				text.append(block, got);
-
-			fclose(log);
-
-			return text;
-		}
-
-		std::string path;
-	};
-
+	/// pray appends to a log under the game's root, and the one in the source
+	/// tree is a tracked file, so this binary runs on a scratch root. See
+	/// scratch_root.h.
 	const ScratchRoot scratchRoot;
+
+	/// Everything pray has written to its log under the scratch root, or
+	/// nothing if there is no log.
+	std::string PrayerLog()
+	{
+		return scratchRoot.Read("logs/prays.txt");
+	}
 
 	/// As much as a player can put after a command: the longest line the reader
 	/// hands over, less the command and the space that follow it. Filled with
@@ -398,8 +342,7 @@ SCENARIO("a prayer can be a full line", "[do_pray]")
 	{
 		// do_pray writes to the log before it tells anyone. If the root was not
 		// redirected, stop here and leave the tracked log alone.
-		REQUIRE_FALSE(scratchRoot.path.empty());
-		REQUIRE(std::string(RIFT_ROOT_DIR) == scratchRoot.path);
+		REQUIRE(scratchRoot.InUse());
 
 		TestWorld world;
 		auto room = world.CreateRoom();
@@ -417,7 +360,7 @@ SCENARIO("a prayer can be a full line", "[do_pray]")
 			{
 				REQUIRE(TestWorld::Heard(supplicant, "You pray to the heavens!"));
 				REQUIRE(TestWorld::Heard(god, "Bard [0] is PRAYing for: send rain\n\r"));
-				REQUIRE(scratchRoot.PrayerLog().find(": Bard [0] is PRAYing for: send rain\n") != std::string::npos);
+				REQUIRE(PrayerLog().find(": Bard [0] is PRAYing for: send rain\n") != std::string::npos);
 			}
 		}
 
@@ -432,7 +375,7 @@ SCENARIO("a prayer can be a full line", "[do_pray]")
 				auto line = "Bard [0] is PRAYing for: " + prayer + "\n\r";
 
 				REQUIRE(TestWorld::Heard(god, line.c_str()));
-				REQUIRE(scratchRoot.PrayerLog().find(": Bard [0] is PRAYing for: " + prayer + "\n") != std::string::npos);
+				REQUIRE(PrayerLog().find(": Bard [0] is PRAYing for: " + prayer + "\n") != std::string::npos);
 			}
 		}
 	}

@@ -1817,6 +1817,13 @@ void give_prog_malaphar(CHAR_DATA *mob, CHAR_DATA *ch, OBJ_DATA *obj)
 	if (!af)
 		return;
 
+	// What he is offered decides a favor, and a favor is kept in the giver's
+	// pcdata. A mob has none (unless an immortal is wearing it): a charmed
+	// follower can be ordered to give, and its gift was written through a
+	// null. He takes no notice of one.
+	if (ch->pcdata == nullptr)
+		return;
+
 	if (obj->cost < 5000 && obj->pIndexData->limtotal > 8)
 	{
 		do_say(mob, "Surely, friend, you do not believe me to be a pauper?");
@@ -1844,6 +1851,13 @@ void bribe_prog_malaphar(CHAR_DATA *mob, CHAR_DATA *ch, int amount)
 	AFFECT_DATA *af = affect_find(mob->affected, gsn_lesser_demon);
 
 	if (!af)
+		return;
+
+	// What he is offered decides a favor, and a favor is kept in the giver's
+	// pcdata. A mob has none (unless an immortal is wearing it): a charmed
+	// follower can be ordered to give, and its gift was written through a
+	// null. He takes no notice of one.
+	if (ch->pcdata == nullptr)
 		return;
 
 	if (amount < 10000)

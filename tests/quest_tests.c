@@ -123,3 +123,32 @@ SCENARIO("the Ilopheth hermit sends the player outside when he is done talking",
 		}
 	}
 }
+
+// The doll quest is kept in the pcdata of whoever hands the doll over, and a
+// charmed follower can be ordered to do the handing.
+
+SCENARIO("the doll girl is handed her doll by a mob", "[give_prog_cimar_dollgirl]")
+{
+	GIVEN("the girl, and a mob holding the doll")
+	{
+		TestWorld world;
+		auto room = world.CreateRoom();
+		auto girl = world.CreateMob("girl", room);
+		auto follower = world.CreateMob("follower", room);
+		auto witness = world.CreatePlayer("Witness", room);
+		auto doll = world.CreateItem("doll", "a rag doll");
+
+		doll->pIndexData->vnum = 2298;
+
+		WHEN("the mob gives it to her")
+		{
+			give_prog_cimar_dollgirl(girl, follower, doll);
+
+			THEN("she does not take it for the end of anybody's quest")
+			{
+				REQUIRE(girl->in_room == room);
+				REQUIRE_FALSE(TestWorld::Heard(witness, "snatches the doll"));
+			}
+		}
+	}
+}

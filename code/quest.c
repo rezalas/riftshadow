@@ -347,6 +347,11 @@ void give_prog_cimar_dollgirl(CHAR_DATA *mob, CHAR_DATA *ch, OBJ_DATA *obj)
 	if (obj->pIndexData->vnum != 2298)
 		return;
 
+	// The quest is the giver's, and a mob has nowhere to keep one: a charmed
+	// follower can be ordered to hand the doll over.
+	if (ch->pcdata == nullptr)
+		return;
+
 	if (ch->pcdata->quests[DOLL_QUEST] != 1)
 		return;
 

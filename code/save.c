@@ -5,6 +5,7 @@
 #include <string.h>
 #include <time.h>
 #include <algorithm>
+#include <strings.h>
 #include "merc.h"
 #include "entity/handles.h"
 #include "save.h"
@@ -189,36 +190,59 @@ void fread_charmie(CHAR_DATA *ch, FILE *fp)
 	int vnum, roomvnum;
 	CHAR_DATA *charmed;
 	AFFECT_DATA af;
+
+	// The whole record is read before anything is made from it. The follower
+	// is stamped from a prototype named by number, and the area that number
+	// belonged to can be gone by the time the player comes back. The record
+	// still has to be read past, and there is then nothing to make: the
+	// stand-in this used to fall back on was a number no mob has, and making a
+	// mob from no prototype ends the game, here at the name prompt.
 	vnum = fread_number(fp);
-
-	if (get_mob_index(vnum) == nullptr)
-	{
-		RS.Logger.Warn("Fread_charmie: bad vnum {}!!!!", vnum);
-		charmed = create_mobile(get_mob_index(24594));
-	}
-	else
-	{
-		charmed = create_mobile(get_mob_index(vnum));
-	}
-
 	roomvnum = fread_number(fp);
+
+	char *name = fread_string(fp);
+	char *short_descr = fread_string(fp);
+	char *long_descr = fread_string(fp);
+	int level = fread_number(fp);
+	int max_hit = fread_number(fp);
+	int hit = fread_number(fp);
+	Size size = read_persisted<Size>(fread_number(fp), "size");
+	int alignment = fread_number(fp);
+	int diceNumber = fread_number(fp);
+	int diceType = fread_number(fp);
+	int damroll = fread_number(fp);
+	int defense_mod = fread_number(fp);
+
+	MOB_INDEX_DATA *prototype = get_mob_index(vnum);
+
+	if (prototype == nullptr)
+	{
+		RS.Logger.Warn("Fread_charmie: no mob {} to make {}'s follower from; left out.", vnum, ch->name);
+
+		free_pstring(name);
+		free_pstring(short_descr);
+		free_pstring(long_descr);
+		return;
+	}
+
+	charmed = create_mobile(prototype);
 
 	free_pstring(charmed->short_descr);
 	free_pstring(charmed->long_descr);
 	free_pstring(charmed->name);
 
-	charmed->name = fread_string(fp);
-	charmed->short_descr = fread_string(fp);
-	charmed->long_descr = fread_string(fp);
-	charmed->level = fread_number(fp);
-	charmed->max_hit = fread_number(fp);
-	charmed->hit = fread_number(fp);
-	charmed->size = read_persisted<Size>(fread_number(fp), "size");
-	charmed->alignment = fread_number(fp);
-	charmed->damage[DICE_NUMBER] = fread_number(fp);
-	charmed->damage[DICE_TYPE] = fread_number(fp);
-	charmed->damroll = fread_number(fp);
-	charmed->defense_mod = fread_number(fp);
+	charmed->name = name;
+	charmed->short_descr = short_descr;
+	charmed->long_descr = long_descr;
+	charmed->level = level;
+	charmed->max_hit = max_hit;
+	charmed->hit = hit;
+	charmed->size = size;
+	charmed->alignment = alignment;
+	charmed->damage[DICE_NUMBER] = diceNumber;
+	charmed->damage[DICE_TYPE] = diceType;
+	charmed->damroll = damroll;
+	charmed->defense_mod = defense_mod;
 
 	char_to_room(charmed, get_room_index(roomvnum));
 	add_follower(charmed, ch);
@@ -922,6 +946,63 @@ void fwrite_obj(CHAR_DATA *ch, OBJ_DATA *obj, FILE *fp, int iNest)
 		fwrite_obj(ch, obj->contains, fp, iNest + 1);
 }
 
+PlayerFileState player_file_state_at(const char *path)
+{
+	FILE *fp = fopen(path, "r");
+
+	if (fp == nullptr)
+		return PlayerFileState::Missing;
+
+	// The end of the file is enough. The marker is the last thing a save
+	// writes; all that can follow it is what somebody has added since.
+	char tail[4096];
+	size_t length = 0;
+	bool fromStart = true;
+
+	if (fseek(fp, 0, SEEK_END) == 0)
+	{
+		const long size = ftell(fp);
+		const long room = static_cast<long>(sizeof(tail));
+		const long from = size > room ? size - room : 0;
+
+		fromStart = from == 0;
+
+		if (size >= 0 && fseek(fp, from, SEEK_SET) == 0)
+			length = fread(tail, 1, sizeof(tail), fp);
+	}
+
+	fclose(fp);
+
+	static const char marker[] = "#END";
+	const size_t markerLength = sizeof(marker) - 1;
+
+	// The marker at the start of a line, with blank space after it. The space
+	// after matters: the loader reads the marker as a word, and a word that
+	// runs into the end of the file is one it does not come back from.
+	for (size_t at = 0; at + markerLength < length; at++)
+	{
+		const bool startsLine = at == 0 ? fromStart : (tail[at - 1] == '\n' || tail[at - 1] == '\r');
+
+		if (startsLine
+			&& strncasecmp(tail + at, marker, markerLength) == 0
+			&& isspace(static_cast<unsigned char>(tail[at + markerLength])))
+		{
+			return PlayerFileState::Whole;
+		}
+	}
+
+	return PlayerFileState::Damaged;
+}
+
+PlayerFileState player_file_state(const char *name)
+{
+	char strsave[MAX_INPUT_LENGTH];
+
+	snprintf(strsave, sizeof(strsave), "%s/%s.plr", RIFT_PLAYER_DIR, capitalize(name));
+
+	return player_file_state_at(strsave);
+}
+
 /*
  * Load a char and inventory into a new ch structure.
  */
@@ -1035,7 +1116,21 @@ bool load_char_obj(DESCRIPTOR_DATA *d, char *name)
 
 	sprintf(strsave, "%s/%s.plr", RIFT_PLAYER_DIR, capitalize(name));
 
-	if ((fp = fopen(strsave, "r")) != nullptr)
+	// A file that was cut short is not read: see player_file_state, and nanny,
+	// which asks before it calls this and turns such a player away. The other
+	// callers load a character who is not in the game in order to look at it,
+	// and for them a damaged file is one they cannot look at.
+	if (player_file_state(name) == PlayerFileState::Damaged)
+	{
+		RS.Logger.Warn("Load_char_obj: player file for {} is incomplete; not read.", name);
+		fp = nullptr;
+	}
+	else
+	{
+		fp = fopen(strsave, "r");
+	}
+
+	if (fp != nullptr)
 	{
 		int iNest;
 
@@ -1397,8 +1492,32 @@ void fread_char(CHAR_DATA *ch, FILE *fp)
 				}
 
 				// Zzz
+				//
+				// The line is "CScheme <event> <color>", and the two words are
+				// read one at a time, in that order, into names of their own.
+				// They used to be read by two calls in one assignment, the
+				// event on the left and the color on the right. The right side
+				// of an assignment is worked out first, so the color lookup got
+				// the event's name and the event lookup got the color's: no
+				// event is called "red", the lookup answered -1, and every such
+				// line wrote in front of the array instead of into it. A
+				// returning player's colors were never put back. The first word
+				// is copied because fread_word hands back the same buffer every
+				// time. An event or a color this game no longer has is left
+				// out, and the event keeps the default it was given before the
+				// file was read.
 				if (!str_cmp(word, "CScheme"))
-					ch->pcdata->color_scheme[get_event_number(fread_word(fp))] = get_color_name(fread_word(fp));
+				{
+					const std::string event = fread_word(fp);
+					char *color = get_color_name(fread_word(fp));
+					const int slot = get_event_number(const_cast<char *>(event.c_str()));
+
+					if (slot >= 0 && color != nullptr)
+						ch->pcdata->color_scheme[slot] = color;
+
+					fMatch = true;
+					break;
+				}
 
 				KEYV("Comm", ch->comm)
 				break;
@@ -1837,6 +1956,17 @@ void fread_char(CHAR_DATA *ch, FILE *fp)
 }
 
 /* load a pet from the forgotten reaches */
+/// The mob a saved pet is made from when its own prototype is gone, or null
+/// when that one is gone too. The stand-in is a mob from an area the game does
+/// not always load, and making a mob from no prototype ends the game: at the
+/// name prompt, for a pet section, since that is when a player file is read.
+static CHAR_DATA *stand_in_pet()
+{
+	MOB_INDEX_DATA *prototype = get_mob_index(MOB_VNUM_FIDO);
+
+	return prototype != nullptr ? create_mobile(prototype) : nullptr;
+}
+
 void fread_pet(CHAR_DATA *ch, FILE *fp)
 {
 	char *word;
@@ -1857,7 +1987,7 @@ void fread_pet(CHAR_DATA *ch, FILE *fp)
 		if (get_mob_index(vnum) == nullptr)
 		{
 			RS.Logger.Warn("Fread_pet: bad vnum {}.", vnum);
-			pet = create_mobile(get_mob_index(MOB_VNUM_FIDO));
+			pet = stand_in_pet();
 		}
 		else
 		{
@@ -1867,7 +1997,46 @@ void fread_pet(CHAR_DATA *ch, FILE *fp)
 	else
 	{
 		RS.Logger.Warn("Fread_pet: no vnum in file.");
-		pet = create_mobile(get_mob_index(MOB_VNUM_FIDO));
+		pet = stand_in_pet();
+	}
+
+	// No prototype for the pet and none for the stand-in either. The section
+	// is read past, a line at a time, to the End that closes it, and the
+	// player comes back without the pet.
+	if (pet == nullptr)
+	{
+		RS.Logger.Warn("Fread_pet: nothing to make {}'s pet from; left out.", ch->name);
+
+		// The word that was read in place of a Vnum can have been the End of an
+		// empty section.
+		if (!str_cmp(word, "End"))
+			return;
+
+		for (;;)
+		{
+			word = feof(fp) ? (char *)"End" : fread_word(fp);
+
+			if (!str_cmp(word, "End"))
+				return;
+
+			// The keys whose value is a string, which runs to its tilde and
+			// can be several lines long. Read as a string, a description
+			// cannot be mistaken for more keys; everything else in a pet's
+			// section is a line of numbers.
+			if (!str_cmp(word, "Cabal")
+				|| !str_cmp(word, "Desc")
+				|| !str_cmp(word, "LnD")
+				|| !str_cmp(word, "Name")
+				|| !str_cmp(word, "Race")
+				|| !str_cmp(word, "ShD"))
+			{
+				free_pstring(fread_string(fp));
+			}
+			else
+			{
+				fread_to_eol(fp);
+			}
+		}
 	}
 
 	for (;;)

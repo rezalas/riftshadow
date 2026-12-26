@@ -4649,6 +4649,12 @@ void do_demand(CHAR_DATA *ch, char *argument)
 	tname = one_argument(argument, i_name);
 	one_argument(tname, m_name);
 
+	// The skill is kept in pcdata, and the test for a mob stands below the read
+	// of it. A mob has no pcdata unless an immortal is wearing it, so that is
+	// asked first, and the rest is left in the order it was.
+	if (ch->pcdata == nullptr)
+		return;
+
 	chance = ch->pcdata->learned[gsn_demand];
 
 	if (chance == 0 || ch->level < skill_table[gsn_demand].skill_level[class_index(ch->Class()->GetIndex())])

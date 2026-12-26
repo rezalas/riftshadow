@@ -1,3 +1,5 @@
+#include <string>
+
 #include <cstring>
 
 #include "catch.hpp"
@@ -238,5 +240,55 @@ SCENARIO("the Arangird patrol cannot take its step", "[pulse_prog_arangird_patro
 		}
 
 		room->vnum = 0;
+	}
+}
+
+// Malaphar grants or withholds a favor according to what he is given, and the
+// favor is kept in the giver's pcdata. "give" is one of the things a charmed
+// follower can be ordered to do, and a follower is a mob.
+
+SCENARIO("Malaphar is handed something by a mob", "[give_prog_malaphar][bribe_prog_malaphar]")
+{
+	TestWorld::WireSkillNumbers();
+
+	GIVEN("Malaphar, summoned, and a mob with something to give him")
+	{
+		TestWorld world;
+		auto room = world.CreateRoom();
+		auto malaphar = world.CreateMob("malaphar", room);
+		auto follower = world.CreateMob("follower", room);
+		auto witness = world.CreatePlayer("Witness", room);
+		auto gift = world.CreateItem("bauble", "a bauble");
+
+		AFFECT_DATA af;
+
+		init_affect(&af);
+		af.type = gsn_lesser_demon;
+		af.where = TO_AFFECTS;
+		af.duration = 12;
+		affect_to_char(malaphar, &af);
+
+		WHEN("the mob gives him a thing")
+		{
+			give_prog_malaphar(malaphar, follower, gift);
+
+			THEN("he takes no notice and stays")
+			{
+				REQUIRE(malaphar->in_room == room);
+				REQUIRE_FALSE(TestWorld::Heard(witness, "Malaphar"));
+				REQUIRE_FALSE(TestWorld::Heard(witness, "pauper"));
+			}
+		}
+
+		WHEN("the mob gives him gold")
+		{
+			bribe_prog_malaphar(malaphar, follower, 20000);
+
+			THEN("he takes no notice and stays")
+			{
+				REQUIRE(malaphar->in_room == room);
+				REQUIRE_FALSE(TestWorld::Heard(witness, "Malaphar"));
+			}
+		}
 	}
 }

@@ -1422,7 +1422,10 @@ void do_exile(CHAR_DATA *ch, char *argument)
 		return;
 	}
 
-	if (victim->cabal != CABAL_HORDE)
+	// As in do_phalanx: the Horde's guardian is a mob with the Horde's number.
+	// Exiling it took its cabal away and then wrote a title into pcdata it
+	// does not have.
+	if (victim->cabal != CABAL_HORDE || victim->pcdata == nullptr)
 	{
 		send_to_char("They aren't in the Horde.\n\r", ch);
 		return;
@@ -1739,7 +1742,11 @@ void do_phalanx(CHAR_DATA *ch, char *argument)
 
 	argument = one_argument(argument, arg1);
 
-	if (ch->cabal != CABAL_PHALANX && !is_immortal(ch) && ch->pcdata->induct == CABAL_LEADER)
+	// The last part of this test reads pcdata, and a mob has none unless an
+	// immortal is wearing it: an ordered or charmed mob in another cabal got as
+	// far as that read. Only the read is guarded. Who this test lets through
+	// is another matter and is not changed here.
+	if (ch->cabal != CABAL_PHALANX && !is_immortal(ch) && ch->pcdata != nullptr && ch->pcdata->induct == CABAL_LEADER)
 	{
 		send_to_char("Huh?\n\r", ch);
 		return;
@@ -1757,7 +1764,11 @@ void do_phalanx(CHAR_DATA *ch, char *argument)
 		return;
 	}
 
-	if (victim->cabal != CABAL_PHALANX)
+	// A cabal's guardian carries the cabal's number and is found by name like
+	// anybody else, but it is a mob: it holds no rank, and has no pcdata to
+	// keep one in. (The test is for the pcdata and not for a mob, because a mob
+	// an immortal is wearing borrows theirs, and this did not stop for one.)
+	if (victim->cabal != CABAL_PHALANX || victim->pcdata == nullptr)
 	{
 		send_to_char("That person isn't a member of the Phalanx!\n\r", ch);
 		return;

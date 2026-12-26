@@ -236,7 +236,12 @@ void ProcessConnectionInput(DESCRIPTOR_DATA *d)
 			strcpy(player->pcdata->queue[(i - 1)], player->pcdata->queue[i]);
 		}
 
-		player->pcdata->write_next--;
+		// Not below nought. The command just run can have emptied the queue
+		// itself ("qc" on the end of a dash is enough), and counting down from
+		// an empty queue left the next queued command to be written in front
+		// of the array.
+		if (player->pcdata->write_next > 0)
+			player->pcdata->write_next--;
 
 		for (i = player->pcdata->write_next; i < MAX_QUEUE; i++)
 		{
@@ -281,7 +286,7 @@ void ProcessConnectionInput(DESCRIPTOR_DATA *d)
 		{
 			string_add(player, d->incomm);
 		}
-		else if (d->connected == CON_PLAYING && player->pcdata && player->pcdata->entering_text)
+		else if (d->connected == CON_PLAYING && player != nullptr && player->pcdata && player->pcdata->entering_text)
 		{
 			process_text(player, d->incomm);
 		}

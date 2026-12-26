@@ -1671,6 +1671,14 @@ void do_pload(CHAR_DATA *ch, char *argument)
 		return;
 	}
 
+	// A damaged file is not a missing one, and the immortal asking should be
+	// told which it is: load_char_obj will not read it and answers false.
+	if (player_file_state(name) == PlayerFileState::Damaged)
+	{
+		send_to_char("That character's file is damaged and cannot be loaded.\n\r", ch);
+		return;
+	}
+
 	d = new_descriptor();
 
 	if (!load_char_obj(d, name))
