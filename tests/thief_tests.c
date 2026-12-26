@@ -174,3 +174,39 @@ SCENARIO("binding somebody accounts for haste", "[do_ghetto_bind]")
 		}
 	}
 }
+
+// Disguise dresses the thief as the creature a corpse used to be, which it
+// finds from the number the corpse was given when the creature died. A corpse
+// that an area file put in the world never was a creature: its number is zero,
+// and nothing answers to it.
+
+SCENARIO("disguising from a corpse that was never a creature", "[do_disguise]")
+{
+	TestWorld::WireSkillNumbers();
+
+	GIVEN("a thief who knows disguise, and a corpse with no creature behind it")
+	{
+		TestWorld world;
+		auto room = world.CreateRoom();
+		auto thief = world.CreatePlayer("Mimic", room, CLASS_THIEF);
+		auto corpse = world.CreateItem("corpse", "the corpse of nobody");
+
+		thief->pcdata->learned[gsn_disguise] = 100;
+		corpse->item_type = ITEM_CORPSE_NPC;
+		corpse->mob_vnum = 0;
+		obj_to_room(corpse, room);
+
+		WHEN("they try to disguise themselves from it")
+		{
+			std::string name = "corpse";
+
+			do_disguise(thief, name.data());
+
+			THEN("they are told they do not look the part")
+			{
+				REQUIRE(TestWorld::Heard(thief, "You have to at least look similar to the deceased!"));
+				REQUIRE_FALSE(is_affected(thief, gsn_disguise));
+			}
+		}
+	}
+}

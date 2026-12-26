@@ -105,6 +105,30 @@ void make_corpse (CHAR_DATA *killer, CHAR_DATA *ch);
  */
 void death_cry (CHAR_DATA *ch, bool infidels);
 void raw_kill (CHAR_DATA *ch, CHAR_DATA *victim);
+
+/// Marks a character as being killed for as long as the object lives. raw_kill
+/// holds one for its victim from its first line to its last.
+///
+/// It exists for the code a death runs on the way: death strips every affect,
+/// and stripping an affect runs its end function while the character is still
+/// standing there with whatever hit points killed them. An end function that
+/// kills (indomitable spirit's does, when it runs out below zero) cannot tell
+/// that case from an ordinary expiry by looking at the character. Position is
+/// no help: stop_fighting, which raw_kill calls first, puts a dying character
+/// back on their feet. So raw_kill says so, and is_being_killed asks.
+class KillInProgress
+{
+public:
+	explicit KillInProgress(CHAR_DATA *victim);
+	~KillInProgress();
+
+	KillInProgress(const KillInProgress &) = delete;
+	KillInProgress &operator=(const KillInProgress &) = delete;
+};
+
+/// Whether raw_kill is at work on this character right now. Compares
+/// addresses only, so it is safe to ask about a character that has been freed.
+bool is_being_killed (CHAR_DATA *ch);
 void pk_record (CHAR_DATA *ch, CHAR_DATA *victim);
 void group_gain (CHAR_DATA *ch, CHAR_DATA *victim);
 int xp_compute_pk (CHAR_DATA *ch, CHAR_DATA *victim, int members);

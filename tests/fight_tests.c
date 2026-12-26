@@ -1,3 +1,5 @@
+#include <string>
+
 #include "catch.hpp"
 #include "../code/fight.h"
 #include "../code/entity/char_data.h"
@@ -459,5 +461,79 @@ SCENARIO("a headbutt knockout is blocked by the immunities that cover it", "[do_
 				REQUIRE(HeadbuttEverKnocksOut(ch, victim, 500));
 			}
 		}
+	}
+}
+
+// Empathy links a paladin to somebody else: a quarter of what hurts the linked
+// character is taken by the paladin instead. Two paladins can link to each
+// other, and then each share is handed back across the link in turn. The
+// shares shrink to nothing in a few steps, but a share of nothing was handed
+// on as well, and that never ended.
+
+SCENARIO("damage to one of two characters who are linked to each other", "[damage_new][empathy]")
+{
+	TestWorld::WireSkillNumbers();
+
+	GIVEN("two paladins each linked to the other, and somebody to hit one of them")
+	{
+		TestWorld world;
+		auto room = world.CreateRoom();
+		auto first = world.CreatePlayer("First", room, CLASS_PALADIN);
+		auto second = world.CreatePlayer("Second", room, CLASS_PALADIN);
+		auto attacker = world.CreatePlayer("Attacker", room);
+
+		for (CHAR_DATA *each : {first, second, attacker})
+			each->hit = each->max_hit = 10000;
+
+		AFFECT_DATA link;
+
+		init_affect(&link);
+		link.type = gsn_empathy;
+		link.where = TO_AFFECTS;
+		link.duration = 12;
+
+		link.owner = second->self;
+		affect_to_char(first, &link);
+
+		link.owner = first->self;
+		affect_to_char(second, &link);
+
+		WHEN("one of them is hit")
+		{
+			damage_new(attacker, first, 400, TYPE_HIT, DAM_BASH, true, HIT_UNBLOCKABLE, HIT_NOADD, HIT_NOMULT, "blow");
+
+			THEN("the link carries a few shrinking shares back and forth, and then stops")
+			{
+				// A fixture character shrugs every blow off, so how much lands
+				// is not what is looked at. Each crossing of the link is one
+				// line to everyone in the room.
+				std::string seen = TestWorld::Output(attacker);
+				size_t crossings = 0;
+
+				for (size_t at = seen.find("spiritual link"); at != std::string::npos;
+					at = seen.find("spiritual link", at + 1))
+				{
+					crossings++;
+				}
+
+				REQUIRE(crossings >= 2);
+				REQUIRE(crossings <= 8);
+			}
+		}
+
+		WHEN("the one linked to has left the game")
+		{
+			affect_strip(second, gsn_empathy);
+			first->affected.front().owner = {};
+
+			damage_new(attacker, first, 400, TYPE_HIT, DAM_BASH, true, HIT_UNBLOCKABLE, HIT_NOADD, HIT_NOMULT, "blow");
+
+			THEN("the blow is dealt with, and nothing crosses a link with nobody on the end of it")
+			{
+				REQUIRE(TestWorld::Heard(first, "Attacker"));
+				REQUIRE_FALSE(TestWorld::Heard(first, "spiritual link"));
+			}
+		}
+
 	}
 }

@@ -1872,6 +1872,21 @@ void insanity_two(CHAR_DATA *ch, int room)
 	if (!in_room)
 		return;
 
+	// Each case below draws another direction when its own has no exit, by
+	// calling this function again. In a room with no exit at all every draw
+	// fails, and it called itself until the stack ran out. With nowhere to
+	// run there is nothing to do.
+	bool anyExit = false;
+
+	for (auto pexit : in_room->exit)
+	{
+		if (pexit != nullptr)
+			anyExit = true;
+	}
+
+	if (!anyExit)
+		return;
+
 	switch (room)
 	{
 		case Directions::North:

@@ -16,6 +16,7 @@ set(TEST_SRC_FILES act_obj_tests.c
 	act_move_tests.c
 	act_wiz_tests.c
 	alias_tests.c
+	ap_tests.c
 	ban_tests.c
 	barred_tests.c
 	entity_storage_tests.c
@@ -33,6 +34,7 @@ set(TEST_SRC_FILES act_obj_tests.c
 	handler_tests.c
 	help_tests.c
 	induction_tests.c
+	iprog_tests.c
 	login_tests.c
 	lookup_tests.c
 	magic_tests.c
@@ -40,13 +42,16 @@ set(TEST_SRC_FILES act_obj_tests.c
 	misc_tests.c
 	mprog_tests.c
 	mspec_tests.c
+	necro_tests.c
 	note_tests.c
 	pathfind_tests.c
 	persisted_enum_tests.c
 	offering_tests.c
+	paladin_tests.c
 	pklog_tests.c
 	sitecomment_tests.c
 	skills_tests.c
+	sorcerer_tests.c
 	sitetracker_tests.c
 	graveyard_tests.c
 	handle_tests.c

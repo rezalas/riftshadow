@@ -1,3 +1,5 @@
+#include <string>
+
 #include "catch.hpp"
 #include "../code/merc.h"
 #include "../code/cabal.h"
@@ -5,6 +7,7 @@
 #include "../code/magic.h"
 #include "../code/tables.h"
 #include "../code/db.h"
+#include "world_fixture.h"
 
 char_data* TestHelperCreatePlayer(char *name = "player 1")
 {
@@ -152,6 +155,54 @@ SCENARIO("testing update cabal skills","[update_cskills]")
 				}
 			}
 		
+		}
+	}
+}
+// Hiring a mercenary first looks through everyone in the game for one the
+// caster already has. The search kept what it found in a variable of its own,
+// and the test after it read a different one, which nothing had ever written.
+
+namespace
+{
+	/// Leaves a pattern where the next call's locals will be, so that a local
+	/// which is read without being written is seen to hold something. It has
+	/// no effect under the address sanitizer, which gives each function a
+	/// clean frame.
+	[[gnu::noinline]] void DirtyTheStack()
+	{
+		volatile char scratch[6 * MAX_STRING_LENGTH];
+
+		for (size_t i = 0; i < sizeof(scratch) - 1; i++)
+			scratch[i] = 'x';
+
+		scratch[sizeof(scratch) - 1] = '\0';
+	}
+}
+
+SCENARIO("hiring a mercenary when the caster has none", "[spell_hire_mercenary]")
+{
+	GIVEN("a bounty hunter with no mercenary anywhere in the game")
+	{
+		TestWorld world;
+		TestWorld::WireSkillNumbers();
+		auto room = world.CreateRoom();
+		auto hunter = world.CreatePlayer("Hunter", room);
+
+		WHEN("they ask for a kind of mercenary that does not exist")
+		{
+			std::string name = "dragon";
+			char *before = target_name;
+
+			target_name = name.data();
+			DirtyTheStack();
+			spell_hire_mercenary(skill_lookup("hire mercenary"), 50, hunter, SpellTarget(), CastMode());
+			target_name = before;
+
+			THEN("they are told so, not that they already have one")
+			{
+				REQUIRE(TestWorld::Heard(hunter, "Invalid mercenary choice."));
+				REQUIRE_FALSE(TestWorld::Heard(hunter, "You already have a mercenary."));
+			}
 		}
 	}
 }

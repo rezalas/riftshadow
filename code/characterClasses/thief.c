@@ -1466,7 +1466,10 @@ void do_disguise(CHAR_DATA *ch, char *argument)
 
 	mob = get_mob_index(corpse->mob_vnum);
 
-	if (ch->race != mob->race)
+	// A corpse made by a death remembers what it was. One placed by an area
+	// file does not: its number is nobody's, and there is no creature to look
+	// like.
+	if (mob == nullptr || ch->race != mob->race)
 	{
 		send_to_char("You have to at least look similar to the deceased!\n\r", ch);
 		return;

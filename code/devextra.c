@@ -2469,8 +2469,10 @@ void do_commune(CHAR_DATA *ch, char *argument)
 
 			break;
 		case TAR_DIR:
+			// Looked up only for a direction that is one. A word that is no
+			// direction comes back as -1, and that was used as the index.
 			where = direction_lookup(target_name);
-			pexit = ch->in_room->exit[where];
+			pexit = where >= 0 ? ch->in_room->exit[where] : nullptr;
 
 			if (where < 0 || !pexit)
 			{
@@ -2826,8 +2828,10 @@ void do_call(CHAR_DATA *ch, char *argument)
 
 			break;
 		case TAR_DIR:
+			// Looked up only for a direction that is one. A word that is no
+			// direction comes back as -1, and that was used as the index.
 			where = direction_lookup(target_name);
-			pexit = ch->in_room->exit[where];
+			pexit = where >= 0 ? ch->in_room->exit[where] : nullptr;
 
 			if (where < 0 || !pexit)
 			{

@@ -408,7 +408,10 @@ void iprog_set(OBJ_INDEX_DATA *obj, const char *progtype, const char *name)
 
 		obj->iprogs->look_name = palloc_string(name);
 
-		SET_BIT(obj->progtypes, IPROG_OPEN);
+		// IPROG_LOOK. This set IPROG_OPEN, the bit for the prog above, so an
+		// object with a look prog and no open prog claimed to have an open
+		// prog, and opening it called one that was not there.
+		SET_BIT(obj->progtypes, IPROG_LOOK);
 		return;
 	}
 
@@ -562,7 +565,8 @@ bool iprog_unset(OBJ_INDEX_DATA *obj, const char *progtype, const char *name)
 		obj->iprogs->look_prog = nullptr;
 		free_pstring(obj->iprogs->look_name);
 
-		REMOVE_BIT(obj->progtypes, IPROG_OPEN);
+		// The bit iprog_set gives a look prog, which is not the open prog's.
+		REMOVE_BIT(obj->progtypes, IPROG_LOOK);
 	}
 	if (!str_cmp(progtype, "verb_prog"))
 	{
@@ -615,7 +619,9 @@ void fight_prog_drow_talisman(OBJ_DATA *obj, CHAR_DATA *ch)
 
 void fight_prog_devils_eye(OBJ_DATA *obj, CHAR_DATA *ch)
 {
-	if (!is_worn(obj))
+	// The fight progs of everything a character carries run one after another,
+	// and an earlier one can have killed the opponent this one means to hit.
+	if (!is_worn(obj) || Deref(ch->fighting) == nullptr)
 		return;
 
 	if (number_percent() < 5)
@@ -710,7 +716,8 @@ void fight_prog_cankerworm(OBJ_DATA *obj, CHAR_DATA *ch)
 {
 	int dam;
 
-	if (!is_worn(obj))
+	// As in fight_prog_devils_eye: no opponent left, nothing to do.
+	if (!is_worn(obj) || Deref(ch->fighting) == nullptr)
 		return;
 
 	if (number_percent() < 10)
@@ -972,10 +979,13 @@ void invoke_prog_tattoo_zethus(OBJ_DATA *obj, CHAR_DATA *ch, [[maybe_unused]] ch
 	AFFECT_DATA af;
 	obj = get_eq_char(ch, WEAR_BRAND);
 
-	if (!is_worn(obj))
+	// Nothing branded at all, when the object invoked is worn somewhere else.
+	if (obj == nullptr || !is_worn(obj))
 		return;
 
-	if (ch->position != POS_FIGHTING)
+	// The position says a fight is on; only the handle says there is somebody
+	// on the other side of it.
+	if (ch->position != POS_FIGHTING || Deref(ch->fighting) == nullptr)
 	{
 		send_to_char("You must be fighting to invoke the mandala.", ch);
 		return;
@@ -1005,7 +1015,13 @@ void invoke_prog_tattoo_zethus(OBJ_DATA *obj, CHAR_DATA *ch, [[maybe_unused]] ch
 		af.aftype = AFT_POWER;
 		af.location = APPLY_WIS;
 		af.modifier = -(ch->level / 5);
-		new_affect_to_char(Deref(ch->fighting), &af);
+
+		// Read again: the energy wave above can have ended the fight, and then
+		// there is nobody left to sever.
+		CHAR_DATA *severed = Deref(ch->fighting);
+
+		if (severed != nullptr)
+			new_affect_to_char(severed, &af);
 	}
 
 	ch->mana = ch->mana - 50;
@@ -1123,7 +1139,9 @@ void fight_prog_scales(OBJ_DATA *obj, CHAR_DATA *ch)
 	switch (obj->value[2])
 	{
 		case 0:
-			if (number_percent() > 91)
+			// The first two cases act on the opponent, who can be gone by the
+			// time this prog's turn comes. The third does not need one.
+			if (victim != nullptr && number_percent() > 91)
 			{
 				act("Ethereal green tendrils reach out of your tattoo and lash out at $N!", ch, obj, victim, TO_CHAR);
 				act("Ethereal green tendrils reach out of $n's tattoo and lash out at you!", ch, obj, victim, TO_VICT);
@@ -1134,7 +1152,7 @@ void fight_prog_scales(OBJ_DATA *obj, CHAR_DATA *ch)
 
 			break;
 		case 1:
-			if (number_percent() > 85 && !is_npc(victim) && !is_immortal(victim))
+			if (victim != nullptr && number_percent() > 85 && !is_npc(victim) && !is_immortal(victim))
 			{
 				act("$N's $p begins to glow, and you feel drained.", victim, obj, ch, TO_VICT);
 				act("Your $p begins to glow as it drains energy from $n.", ch, obj, victim, TO_CHAR);
@@ -1975,10 +1993,12 @@ void verb_prog_energize_tattoo(OBJ_DATA *obj, CHAR_DATA *ch, [[maybe_unused]] ch
 	OBJ_AFFECT_DATA oaf;
 	obj = get_eq_char(ch, WEAR_BRAND);
 
-	if (!is_worn(obj))
+	// As in invoke_prog_tattoo_zethus: there may be no brand, and the position
+	// can say a fight is on when nobody is left on the other side of it.
+	if (obj == nullptr || !is_worn(obj))
 		return;
 
-	if (ch->position != POS_FIGHTING)
+	if (ch->position != POS_FIGHTING || Deref(ch->fighting) == nullptr)
 	{
 		send_to_char("You must be fighting to sap your opponent's strength.\n\r", ch);
 		return;

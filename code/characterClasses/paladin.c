@@ -1268,7 +1268,28 @@ void ispirit_beat(CHAR_DATA *ch, AFFECT_DATA *af)
 
 void ispirit_end(CHAR_DATA *ch, [[maybe_unused]] AFFECT_DATA *af)
 {
-	if (ch->hit < 0)
+	// This is here to kill a paladin whose spirit runs out while it is the only
+	// thing keeping them up. It is also run when they die some other way,
+	// because death strips every affect and stripping runs the end function
+	// while the affect is still on the list. So a death at negative hit points
+	// came here, was killed again from here, reached the same affect in the
+	// second death's strip, and went round until the stack ran out, leaving a
+	// corpse and a death cry each time.
+	//
+	// A character raw_kill is already at work on is not killed again. That
+	// covers both ways round: the death that got here by stripping, and the
+	// strip inside the kill this function makes itself. raw_kill is asked and
+	// not the character's position, because not every death sets it (a cleave
+	// or an assassination calls raw_kill directly) and stop_fighting puts a
+	// dying character back on their feet in any case.
+	//
+	// TODO: when the spirit runs out and this does kill, the kill removes this
+	// affect while affect_remove, which called us, is still holding it, and
+	// whoever called that goes on walking a list that has been stripped. If
+	// the death is the one that deletes the character, they go on using the
+	// character too. Every end function that kills has that problem and it
+	// wants solving in affect_remove, not here.
+	if (ch->hit < 0 && !is_being_killed(ch))
 	{
 		act("Your body collapses under the strain of your spiritual exertion.", ch, nullptr, nullptr, TO_CHAR);
 		act("$n's body collapses under the strain of $s spiritual exertion!", ch, nullptr, nullptr, TO_ROOM);

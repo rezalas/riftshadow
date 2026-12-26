@@ -530,6 +530,11 @@ void pulse_prog_arangird_patrol(CHAR_DATA *mob)
 	if (number_percent() < 70)
 		return;
 
+	// The step below is an ordinary move, and a move can kill: the patrol can
+	// walk into something that does. A mob that dies is freed, so the handle
+	// is what says whether there is still a patrol after it.
+	Handle<CHAR_DATA> patrol = mob->self;
+
 	switch (mob->in_room->vnum)
 	{
 		case 21847:
@@ -592,6 +597,9 @@ void pulse_prog_arangird_patrol(CHAR_DATA *mob)
 			return;
 	}
 
+	if (Deref(patrol) != mob || mob->in_room == nullptr)
+		return;
+
 	for (vch = mob->in_room->people; vch; vch = vch->next_in_room)
 	{
 		if (is_npc(vch))
@@ -608,10 +616,15 @@ void pulse_prog_arangird_patrol(CHAR_DATA *mob)
 		return;
 	}
 
-	if (mob->in_room->exit[dir_next]->u1.to_room->people)
+	// dir_next is the way on from the room the step above was meant to reach.
+	// The step can fail (a closed door, a rune, a charm), which leaves the
+	// patrol where it was, and that room need not have an exit that way.
+	EXIT_DATA *onward = mob->in_room->exit[dir_next];
+
+	if (onward != nullptr && onward->u1.to_room != nullptr && onward->u1.to_room->people)
 	{
 		act("You hear the heavy footsteps of an approaching patrol echo through the caves.",
-			mob->in_room->exit[dir_next]->u1.to_room->people, nullptr, nullptr, TO_ALL);
+			onward->u1.to_room->people, nullptr, nullptr, TO_ALL);
 	}
 }
 
@@ -1640,8 +1653,16 @@ void attack_prog_lesser_demon(CHAR_DATA *mob, CHAR_DATA *attacker)
 		sprintf(buf, "%s, you fool, you'll pay for this!", attacker->name);
 		do_say(mob, buf);
 
-		sprintf(buf, "%s I'll be back for ye another time, weakling.", Deref(af->owner)->name);
-		do_tell(mob, buf);
+		// This branch is taken for anyone who is not the summoner, and that
+		// includes everyone once the summoner has left the game. Then there is
+		// nobody to tell.
+		CHAR_DATA *summoner = Deref(af->owner);
+
+		if (summoner != nullptr)
+		{
+			sprintf(buf, "%s I'll be back for ye another time, weakling.", summoner->name);
+			do_tell(mob, buf);
+		}
 
 		act("$n vanishes in a crimson flash!", mob, nullptr, nullptr, TO_ROOM);
 
@@ -2448,7 +2469,11 @@ bool death_prog_cim(CHAR_DATA *mob, [[maybe_unused]] CHAR_DATA *killer)
 		continue;
 	}
 
-	extract_char(extract, true);
+	// The ward is looked for in the guard's own room, and the guard can be
+	// killed somewhere else. Then the search ends with nothing.
+	if (extract != nullptr)
+		extract_char(extract, true);
+
 	return true;
 }
 

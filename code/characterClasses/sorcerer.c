@@ -1139,7 +1139,13 @@ void vacuum_end_fun(ROOM_INDEX_DATA *room, ROOM_AFFECT_DATA *af)
 
 		WAIT_STATE(vch, PULSE_VIOLENCE);
 
-		damage_new(Deref(af->owner), vch, (3 * af->level) / roomcount, TYPE_HIT + attack_lookup("asphyxiation"), DAM_ENERGY, true, HIT_UNBLOCKABLE, HIT_NOADD, HIT_NOMULT, "the vacuum*");
+		// The damage is shared between the ways the air has back in: the fewer
+		// there are, the harder it comes. A room with every door shut, or with
+		// no exits, has none, and the share was a division by that. It is
+		// treated as one way in, which is the hardest the rule already gave.
+		damage_new(Deref(af->owner), vch, (3 * af->level) / std::max(roomcount, 1),
+			TYPE_HIT + attack_lookup("asphyxiation"), DAM_ENERGY, true,
+			HIT_UNBLOCKABLE, HIT_NOADD, HIT_NOMULT, "the vacuum*");
 
 		if (vch)
 			pplcount++;
@@ -1172,7 +1178,32 @@ void vacuum_end_fun(ROOM_INDEX_DATA *room, ROOM_AFFECT_DATA *af)
 						obj_to_room(obj, room);
 						smacked = nullptr;
 
-						while (!smacked && room->people)
+						// The draw below lands on one of the first pplcount + 1
+						// people in the room and keeps drawing until it lands
+						// on somebody the debris may strike. If none of those
+						// can be struck it would draw for ever, and with it the
+						// game: one protected character alone in the room was
+						// enough. So first see that there is somebody to land
+						// on.
+						bool anyoneToStrike = false;
+
+						j = 0;
+
+						// The next one is read first, as the loops either side
+						// do: asking whether somebody is safe can run a mob's
+						// prog, and some of those remove the mob.
+						for (vch = room->people; vch != nullptr && j <= pplcount; vch = vch_next, j++)
+						{
+							vch_next = vch->next_in_room;
+
+							if (!is_safe_new(Deref(af->owner), vch, false))
+							{
+								anyoneToStrike = true;
+								break;
+							}
+						}
+
+						while (anyoneToStrike && !smacked && room->people)
 						{
 							randperson = number_range(0, pplcount);
 							j = 0;
@@ -3852,7 +3883,13 @@ int scramble_sn(CHAR_DATA *ch, int sn)
 {
 	int gsn, found = 0, snarray[100];
 
-	for (gsn = 0; gsn < MAX_SKILL; gsn++)
+	// What a spell is scrambled into is drawn from the spells the caster has
+	// learned, and a mob has learned none: it has no pcdata to keep them in.
+	// A mob casts what it meant to.
+	if (is_npc(ch))
+		return sn;
+
+	for (gsn = 0; gsn < MAX_SKILL && found < 100; gsn++)
 	{
 		if (skill_table[gsn].name == nullptr
 			|| skill_table[gsn].skill_level[class_index(ch->Class()->GetIndex())] > 52
@@ -3869,6 +3906,11 @@ int scramble_sn(CHAR_DATA *ch, int sn)
 			found++;
 		}
 	}
+
+	// Nothing of the same kind to scramble it into. The draw below would have
+	// been from an empty list, which read a number off the stack.
+	if (found == 0)
+		return sn;
 
 	return snarray[number_range(0, found - 1)];
 }

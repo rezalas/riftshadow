@@ -683,7 +683,10 @@ void spell_hunters_vision(int sn, int level, CHAR_DATA *ch, SpellTarget /* vo */
 void spell_hire_mercenary(int sn, int level, CHAR_DATA *ch, SpellTarget /* vo */, CastMode /* mode */)
 {
 	AFFECT_DATA af;
-	CHAR_DATA *merc;
+	// Null until the search below finds one. The search used to declare a merc
+	// of its own inside the loop, so this one was never written and the test
+	// after the loop read whatever the stack held.
+	CHAR_DATA *merc = nullptr;
 	char buf[350];
 	int merc_vnum = -1, amount = 0;
 
@@ -714,13 +717,14 @@ void spell_hire_mercenary(int sn, int level, CHAR_DATA *ch, SpellTarget /* vo */
 
 	for (OwningListWalk<CHAR_DATA> walk(char_list); !walk.Done(); walk.Step())
 	{
-		CHAR_DATA *merc = walk.Current();
+		CHAR_DATA *candidate = walk.Current();
 
-		if (is_npc(merc)
-			&& merc->pIndexData->vnum >= MOB_VNUM_WARRIOR_MERCENARY
-			&& merc->pIndexData->vnum <= MOB_VNUM_SHAMAN_MERCENARY
-			&& Deref(merc->master) == ch)
+		if (is_npc(candidate)
+			&& candidate->pIndexData->vnum >= MOB_VNUM_WARRIOR_MERCENARY
+			&& candidate->pIndexData->vnum <= MOB_VNUM_SHAMAN_MERCENARY
+			&& Deref(candidate->master) == ch)
 		{
+			merc = candidate;
 			break;
 		}
 	}
@@ -761,13 +765,15 @@ void spell_hire_mercenary(int sn, int level, CHAR_DATA *ch, SpellTarget /* vo */
 		return;
 	}
 
-	merc = create_mobile(get_mob_index(merc_vnum));
-
+	// Asked before the mercenary is made. Asked after, a refusal left the new
+	// mob on the list of everyone in the game with no room to stand in.
 	if (amount > ch->gold)
 	{
 		send_to_char("You don't have enough gold to hire that mercenary.\n\r", ch);
 		return;
 	}
+
+	merc = create_mobile(get_mob_index(merc_vnum));
 
 	sprintf(buf, "The mercenary's guild charges you %i gold for your hired mercenary.\n\r", amount);
 	act("$n hires $N.", ch, nullptr, merc, TO_ROOM);

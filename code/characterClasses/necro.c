@@ -32,7 +32,11 @@ void spell_dark_vessel(int /* sn */, int /* level */, CHAR_DATA *ch, SpellTarget
 	urn = find_urn(ch);
 	corpse = get_obj_here(ch, target_name);
 	
-	if (urn != nullptr && urn->value[3] >= corpse->level)
+	// The corpse is asked for before it has been tested: naming something that
+	// is not here leaves it null, and a caster who already carries an urn read
+	// its level anyway. With no corpse this is not the question to ask; the
+	// test below answers.
+	if (urn != nullptr && corpse != nullptr && urn->value[3] >= corpse->level)
 	{
 		send_to_char("You already have a dark vessel in your possession.\n\r", ch);
 		return;	

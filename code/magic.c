@@ -4479,7 +4479,10 @@ void spell_teleport(int /* sn */, int /* level */, CHAR_DATA *ch, SpellTarget vo
 	 * If there's no valid place to tele to, they stay put.  Better than
 	 * an infinite loop -- El
 	 */
-	if (nocrash >= 1000000)
+	// The loop above gives up after ten thousand draws, and this used to ask
+	// whether it had made a million, so it never said yes: the victim was sent
+	// to whatever the last draw was, which had just been turned down.
+	if (nocrash >= 10000)
 		pRoomIndex = victim->in_room;
 
 	if (victim != ch)

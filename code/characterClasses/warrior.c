@@ -3606,7 +3606,10 @@ void do_uncoil(CHAR_DATA *ch, char *argument)
 
 			affect_remove(ch, af);
 
-			if (guy != nullptr)
+			// The coiler can be here without their half of the pair: ending a
+			// fight strips entwine from the fighters it ends it for, which
+			// need not be both of these two.
+			if (guy != nullptr && af2 != nullptr)
 				affect_remove(guy, af2);
 		}
 		else if (type == 1 || type == 2)
@@ -3616,7 +3619,7 @@ void do_uncoil(CHAR_DATA *ch, char *argument)
 			act("With a surge of force, $n tears $s $t away from the coils of $N's whip!", ch, type == 1 ? "arm" : type == 2 ? "leg" : "", guy, TO_NOTVICT);
 			affect_remove(ch, af);
 
-			if (guy != nullptr)
+			if (guy != nullptr && af2 != nullptr)
 				affect_remove(guy, af2);
 
 			weapon = get_eq_char(guy, WEAR_WIELD);
@@ -4249,8 +4252,11 @@ void do_offhand(CHAR_DATA *ch, [[maybe_unused]] char *arg)
 	}
 	else
 	{
+		// The last place to look, so this is found only if something is there.
+		// It used to be marked found whatever came back, and an opponent with
+		// nothing in any of the four places had "nothing" taken off them.
 		offhand = get_eq_char(victim, WEAR_LIGHT);
-		found = true;
+		found = offhand != nullptr;
 	}
 
 	if (offhand && !can_see_obj(ch, offhand))
@@ -4567,18 +4573,29 @@ void do_dash(CHAR_DATA *ch, char *argument)
 	/* Set the direction room */
 	to_room = pexit->u1.to_room;
 
+	// Two things below can end with the character gone: the move, which can
+	// kill, and the rest of the line, which is any command at all ("quit" is
+	// one). The handle says whether there is still anybody to finish the dash
+	// for.
+	Handle<CHAR_DATA> dasher = ch->self;
+
 	if (number_percent() < skill)
 	{
 		/* stop and move driver */
 		move_char(ch, where, true, false);
 
-		if (ch->in_room != to_room)
+		if (Deref(dasher) != ch || ch->in_room != to_room)
 			return;
 
 		ch->wait = 0;
 
 		act("$n dashes in from the $t!", ch, dir, nullptr, TO_ROOM);
+
 		interpret(ch, command);
+
+		if (Deref(dasher) != ch)
+			return;
+
 		WAIT_STATE(ch, PULSE_VIOLENCE);
 		check_improve(ch, gsn_dash, true, 5);
 	}
@@ -4588,6 +4605,10 @@ void do_dash(CHAR_DATA *ch, char *argument)
 
 		/* stop and move driver */
 		move_char(ch, where, true, false);
+
+		if (Deref(dasher) != ch)
+			return;
+
 		act("$n stumbles in from the $t!", ch, dir, nullptr, TO_ROOM);
 		WAIT_STATE(ch, PULSE_VIOLENCE * 2);
 		check_improve(ch, gsn_dash, false, 5);
