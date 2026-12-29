@@ -451,6 +451,76 @@ inline void TestHelperSetupTrainer(CHAR_DATA *trainer, char *name = (char *)"tra
 	memset(trainer->pIndexData->profs_taught, -1, sizeof(short) * MAX_PROFS_TAUGHT_BY_MOB);
 }
 
+/// Puts a fixture room where get_room_index can find it, for as long as this
+/// object lives. The fixture's rooms are not in the vnum table, and most code
+/// never asks it. What does is code that names a room by number: a pet shop
+/// looking for its kennel, a quest sending a player somewhere. Declare it after
+/// the TestWorld that owns the room, so it goes first.
+class RoomInVnumTable
+{
+public:
+	RoomInVnumTable(ROOM_INDEX_DATA *room, int vnum) : room(room)
+	{
+		room->vnum = vnum;
+		room->next = room_index_hash[vnum % MAX_KEY_HASH];
+		room_index_hash[vnum % MAX_KEY_HASH] = room;
+	}
+
+	~RoomInVnumTable()
+	{
+		room_index_hash[room->vnum % MAX_KEY_HASH] = room->next;
+		room->next = nullptr;
+	}
+
+	RoomInVnumTable(const RoomInVnumTable &) = delete;
+	RoomInVnumTable &operator=(const RoomInVnumTable &) = delete;
+
+private:
+	ROOM_INDEX_DATA *room;
+};
+
+/// Puts a connection on descriptor_list for the life of a scenario, which is
+/// what init_descriptor does for a real one. Anything that reaches its audience
+/// by walking the connections (wiznet, the cabal channel, pray) hears nobody
+/// otherwise, and close_socket only destroys connections that are linked.
+///
+/// Declare it after the TestWorld, so it goes first. If the connection is still
+/// open when the scenario ends, the list gives it up rather than destroying it,
+/// so that whoever built it frees it exactly once: the world for a player's
+/// connection, this for a bare one.
+class ListedConnection
+{
+public:
+	explicit ListedConnection(DESCRIPTOR_DATA *d, bool ownedByWorld = true)
+		: connection(d->self), ownedByWorld(ownedByWorld)
+	{
+		descriptor_list.push_back(std::unique_ptr<DESCRIPTOR_DATA>(d));
+		d->globalNode = std::prev(descriptor_list.end());
+	}
+
+	~ListedConnection()
+	{
+		DESCRIPTOR_DATA *d = Deref(connection);
+
+		if (d == nullptr)
+			return;
+
+		d->globalNode->release();
+		descriptor_list.erase(d->globalNode);
+		d->globalNode = {};
+
+		if (!ownedByWorld)
+			free_descriptor(d);
+	}
+
+	ListedConnection(const ListedConnection &) = delete;
+	ListedConnection &operator=(const ListedConnection &) = delete;
+
+private:
+	Handle<DESCRIPTOR_DATA> connection;
+	bool ownedByWorld;
+};
+
 /// Puts a fixture character on char_list so the code under test can find it
 /// through get_char_world and friends. Ownership moves to the list, exactly as
 /// it does at the real link sites, so cleanup goes through the list rather than

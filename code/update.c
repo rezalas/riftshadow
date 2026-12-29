@@ -1036,8 +1036,12 @@ void weather_update(void)
 
 			average = temptot / (i + 1);
 
+			// Averaged with the area's own temperature, as the sky is with the
+			// area's own sky four lines up. This read area->sky. The sky runs
+			// to 8 and the temperature only to 3, so the result could be 4 or
+			// 5, and "weather" looks the temperature up in a table of four.
 			if (abs(average - area->temp) >= 2)
-				area->temp = (area->sky + average) / 2;
+				area->temp = (area->temp + average) / 2;
 		}
 
 		if (area->sky >= WeatherCondition::SnowFlurry && area->temp < Temperature::Cool)
@@ -1684,7 +1688,20 @@ void obj_update(void)
 			// these two calls are what makes `carrier` unsafe to cache across
 			// the iteration.
 			act(message, Deref(obj->carried_by), obj, nullptr, TO_CHAR);
-			obj_from_char(obj);
+
+			// Taken from wherever it is. A raider can have dropped it, or died
+			// with it, by the time the timer runs out, and then nobody is
+			// carrying it: obj_from_char does nothing for an object that is
+			// not carried, so the item was put in the guardian's inventory
+			// while it was still on the floor's list or the corpse's, and one
+			// list ran into the other.
+			if (Deref(obj->carried_by) != nullptr)
+				obj_from_char(obj);
+			else if (Deref(obj->in_obj) != nullptr)
+				obj_from_obj(obj);
+			else if (obj->in_room != nullptr)
+				obj_from_room(obj);
+
 			obj_to_char(obj, cguard);
 			obj->timer = 0;
 			continue;
@@ -2801,11 +2818,15 @@ void room_affect_update(void)
 
 						paf = affect_find(vch->affected, gsn_noxious_fumes);
 
-						if (paf != nullptr)
-						{
-							paf->modifier = URANGE(0, paf->modifier, 5);
-							paf->modifier++;
-						}
+						// As in move_char: a character whose will is holding
+						// their body as it is was refused the fumes above, and
+						// with no fumes there is no stage to take the damage
+						// from.
+						if (paf == nullptr)
+							continue;
+
+						paf->modifier = URANGE(0, paf->modifier, 5);
+						paf->modifier++;
 
 						init_affect(&cvaf2);
 						cvaf2.where = TO_AFFECTS;

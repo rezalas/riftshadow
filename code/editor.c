@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
 #include <time.h>
 #include "merc.h"
 #include "editor.h"
@@ -296,92 +297,102 @@ void string_add(CHAR_DATA *ch, char *argument)
  ****************************************************************************/
 char *format_string(char *oldstring /*, bool fSpace */)
 {
-	char xbuf[MAX_STRING_LENGTH];
-	char xbuf2[MAX_STRING_LENGTH];
-	char *rdesc;
-	int i = 0;
+	// Both passes build their text in strings. They used to work in two buffers
+	// of MAX_STRING_LENGTH, and nothing held the text to that: a description or
+	// a role can be several times as long, and the first pass makes its text
+	// longer still (two spaces after every sentence). A player's own
+	// "description format" was enough to write past both.
+	//
+	// The reads are held to the text as well. The old code looked at up to three
+	// characters behind the start of what it had built, three ahead of where it
+	// was reading and one behind the start of the original. Outside the text
+	// each of those now reads as a terminator, which is neither a space nor a
+	// sentence end, so a text short enough to have fitted comes out as it did.
+	std::string xbuf;
+	const size_t length = strlen(oldstring);
 	bool cap = true;
 
-	xbuf[0] = xbuf2[0] = 0;
-
-	i = 0;
-
-	for (rdesc = oldstring; *rdesc; rdesc++)
+	// The character `back` places behind the end of what the first pass has
+	// built so far: 1 is the last one written.
+	auto built = [&xbuf](size_t back) -> char
 	{
-		if (*rdesc == '\n' && !(*(rdesc + 3) == '\n' && *(rdesc + 2) == ' '))
+		return back <= xbuf.size() ? xbuf[xbuf.size() - back] : '\0';
+	};
+
+	// The character at an offset from the one being read.
+	auto source = [oldstring, length](size_t at, int offset) -> char
+	{
+		if (offset < 0 && at < static_cast<size_t>(-offset))
+			return '\0';
+
+		return at + offset < length ? oldstring[at + offset] : '\0';
+	};
+
+	auto endsSentence = [](char c)
+	{
+		return c == '.' || c == '?' || c == '!';
+	};
+
+	for (size_t at = 0; at < length; at++)
+	{
+		const char c = oldstring[at];
+
+		if (c == '\n' && !(source(at, 3) == '\n' && source(at, 2) == ' '))
 		{
-			if (xbuf[i - 1] != ' ')
-			{
-				xbuf[i] = ' ';
-				i++;
-			}
+			if (built(1) != ' ')
+				xbuf += ' ';
 		}
-		else if (*rdesc == '\r'); // TODO: possible logic issue
-		else if (*rdesc == ' ')
+		else if (c == '\r'); // TODO: possible logic issue
+		else if (c == ' ')
 		{
-			if (xbuf[i - 1] != ' ')
-			{
-				xbuf[i] = ' ';
-				i++;
-			}
+			if (built(1) != ' ')
+				xbuf += ' ';
 		}
-		else if (*rdesc == ')')
+		else if (c == ')')
 		{
-			if (xbuf[i - 1] == ' '
-				&& xbuf[i - 2] == ' '
-				&& (xbuf[i - 3] == '.' || xbuf[i - 3] == '?' || xbuf[i - 3] == '!'))
+			if (built(1) == ' ' && built(2) == ' ' && endsSentence(built(3)))
 			{
-				xbuf[i - 2] = *rdesc;
-				xbuf[i - 1] = ' ';
-				xbuf[i] = ' ';
-				i++;
+				// Pull the bracket back against the sentence it closes, and put
+				// the two spaces after it instead.
+				xbuf[xbuf.size() - 2] = c;
+				xbuf[xbuf.size() - 1] = ' ';
+				xbuf += ' ';
 			}
 			else
 			{
-				xbuf[i] = *rdesc;
-				i++;
+				xbuf += c;
 			}
 		}
-		else if ((*rdesc == '.' && *(rdesc + 1) != '.' && *(rdesc - 1) != '.') || *rdesc == '?' || *rdesc == '!')
+		else if ((c == '.' && source(at, 1) != '.' && source(at, -1) != '.') || c == '?' || c == '!')
 		{
-			if (xbuf[i - 1] == ' '
-				&& xbuf[i - 2] == ' '
-				&& (xbuf[i - 3] == '.' || xbuf[i - 3] == '?' || xbuf[i - 3] == '!'))
+			if (built(1) == ' ' && built(2) == ' ' && endsSentence(built(3)))
 			{
-				xbuf[i - 2] = *rdesc;
+				xbuf[xbuf.size() - 2] = c;
 
-				if (*(rdesc + 1) != '\"')
+				if (source(at, 1) != '\"')
 				{
-					xbuf[i - 1] = ' ';
-					xbuf[i] = ' ';
-					i++;
+					xbuf[xbuf.size() - 1] = ' ';
+					xbuf += ' ';
 				}
 				else
 				{
-					xbuf[i - 1] = '\"';
-					xbuf[i] = ' ';
-					xbuf[i + 1] = ' ';
-					i += 2;
-					rdesc++;
+					xbuf[xbuf.size() - 1] = '\"';
+					xbuf += "  ";
+					at++;
 				}
 			}
 			else
 			{
-				xbuf[i] = *rdesc;
+				xbuf += c;
 
-				if (*(rdesc + 1) != '\"')
+				if (source(at, 1) != '\"')
 				{
-					xbuf[i + 1] = ' ';
-					xbuf[i + 2] = ' ';
-					i += 3;
+					xbuf += "  ";
 				}
 				else
 				{
-					xbuf[i + 1] = '\"';
-					xbuf[i + 2] = ' ';
-					xbuf[i + 3] = ' ';
-					i += 4;
-					rdesc++;
+					xbuf += "\"  ";
+					at++;
 				}
 			}
 
@@ -389,50 +400,45 @@ char *format_string(char *oldstring /*, bool fSpace */)
 		}
 		else
 		{
-			xbuf[i] = *rdesc;
-
 			if (cap)
 			{
 				cap = false;
-				xbuf[i] = UPPER(xbuf[i]);
+				xbuf += UPPER(c);
 			}
-
-			i++;
+			else
+			{
+				xbuf += c;
+			}
 		}
 	}
 
-	xbuf[i] = 0;
-	strcpy(xbuf2, xbuf);
-
-	rdesc = xbuf2;
-
-	xbuf[0] = 0;
+	// The second pass breaks what the first one built into lines: the first at
+	// 73 columns and the rest at 76, at the last space that fits. A stretch with
+	// no space in it is cut at 75 with a hyphen, and loses the character the
+	// hyphen replaces, as it always has.
+	std::string wrapped;
+	size_t rdesc = 0;
 
 	for (;;)
 	{
-		for (i = 0; i < 77; i++)
-		{
-			if (!*(rdesc + i))
-				break;
-		}
-
-		if (i < 77)
+		if (xbuf.size() - rdesc < 77)
 			break;
 
-		for (i = (xbuf[0] ? 76 : 73); i; i--)
+		size_t i;
+
+		for (i = (wrapped.empty() ? 73 : 76); i; i--)
 		{
-			if (*(rdesc + i) == ' ')
+			if (xbuf[rdesc + i] == ' ')
 				break;
 		}
 
 		if (i)
 		{
-			*(rdesc + i) = 0;
-			strcat(xbuf, rdesc);
-			strcat(xbuf, "\n\r");
+			wrapped.append(xbuf, rdesc, i);
+			wrapped += "\n\r";
 			rdesc += i + 1;
 
-			while (*rdesc == ' ')
+			while (rdesc < xbuf.size() && xbuf[rdesc] == ' ')
 			{
 				rdesc++;
 			}
@@ -440,27 +446,21 @@ char *format_string(char *oldstring /*, bool fSpace */)
 		else
 		{
 			RS.Logger.Warn("No spaces");
-			*(rdesc + 75) = 0;
-			strcat(xbuf, rdesc);
-			strcat(xbuf, "-\n\r");
+			wrapped.append(xbuf, rdesc, 75);
+			wrapped += "-\n\r";
 			rdesc += 76;
 		}
 	}
 
-	while (*(rdesc + i) && (*(rdesc + i) == ' ' || *(rdesc + i) == '\n' || *(rdesc + i) == '\r'))
-	{
-		i--;
-	}
+	// What is left is shorter than a line. The loop that stood here to trim it
+	// began on the terminator and so never ran; the text goes on as it is.
+	wrapped.append(xbuf, rdesc, std::string::npos);
 
-	*(rdesc + i + 1) = 0;
-
-	strcat(xbuf, rdesc);
-
-	if (xbuf[strlen(xbuf) - 2] != '\n')
-		strcat(xbuf, "\n\r");
+	if (wrapped.size() < 2 || wrapped[wrapped.size() - 2] != '\n')
+		wrapped += "\n\r";
 
 	free_pstring(oldstring);
-	return (palloc_string(xbuf));
+	return (palloc_string(wrapped.c_str()));
 }
 
 /*

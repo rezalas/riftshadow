@@ -167,8 +167,35 @@ set_property(SOURCE ${RIFT_WERROR_SOURCES} APPEND PROPERTY
 add_library(RiftCore SHARED ${RIFT_SOURCE})
 add_executable(rift main.c)
 
-target_include_directories(RiftCore PUBLIC
+# code/include holds vendored third-party headers only (spdlog with its bundled
+# fmt 9.1.0, and rapidjson), so it is a SYSTEM include directory: the compiler
+# does not report warnings whose location is inside it. Our warning flags are
+# there to police this tree's code, not code we do not maintain, and a warning
+# in a vendored header is fatal for every file in RIFT_WERROR_SOURCES.
+#
+# What forced this: GCC 14 extended -Wdangling-reference (part of -Wextra) to
+# flag a reference bound to the result of a member function called on a
+# temporary. fmt's make_value() does exactly that,
+#     const auto& arg = arg_mapper<Context>().map(FMT_FORWARD(val));
+# in every translation unit that formats a string. It is a false positive:
+# arg_mapper has no data members, and each map() overload returns either a
+# value (which the reference then keeps alive) or a reference to its argument,
+# never anything owned by the temporary mapper. GCC 13 does not have the check,
+# so a GCC 13 build stays quiet while a GCC 14 one fails.
+#
+# The warning itself stays on for our own code. Do not answer the next one of
+# these with a tree-wide -Wno-: it would stop checking code we do maintain.
+#
+# This depends on spdlog reaching its own headers with <spdlog/...>, which is
+# what finds them through this directory and marks them system headers. A
+# header pulled in by a relative path ("./include/spdlog/...") inherits the
+# status of the file that includes it instead, so it is only covered when a
+# spdlog header has already included it, which merc.h does for every file by
+# way of clogger.h. New code should include <spdlog/...>.
+target_include_directories(RiftCore SYSTEM PUBLIC
 	"${CMAKE_SOURCE_DIR}/code/include"
+)
+target_include_directories(RiftCore PUBLIC
 	${MYSQL_INCLUDE_DIRS}
 )
 

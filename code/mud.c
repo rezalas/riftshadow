@@ -10,6 +10,7 @@
 #include "update.h"
 #include "dioextra.h"
 #include "db.h"
+#include "save.h"
 #include "db2.h"
 #include "misc.h"
 #include "recycle.h"
@@ -154,7 +155,7 @@ bool CMud::Bootup()
 	weather_update();
 	Logger.Info("Priming weather");
 	reset_chessboard();
-	gold_constant = std::stol(Settings.GetValue("Gold"));
+	gold_constant = Settings.GetNumber("Gold");
 	update_db_gold();
 
 	//CSocket::InitializeSockets();
@@ -208,7 +209,6 @@ void CMud::LoadObjLimits()
 	FILE *fpChar;
 	char strPlr[MAX_INPUT_LENGTH];
 	char chkbuf[MAX_STRING_LENGTH];
-	char temp_player_name[MSL];
 	int i;
 	long temp_bounty;
 	float tempfloat;
@@ -234,6 +234,17 @@ void CMud::LoadObjLimits()
 		if (!str_cmp(strPlr,chkbuf))
 			break;
 
+		// A save that was cut short is left out of the count. Where it stops
+		// decides what the readers below do with it, and for most places the
+		// answer is that fread_word runs into the end of the file and ends the
+		// game, which here is the boot. The player is turned away at login for
+		// the same reason, until somebody has looked at the file.
+		if (player_file_state_at(strPlr) == PlayerFileState::Damaged)
+		{
+			RS.Logger.Warn("LoadObjLimits: {} is incomplete; left out of the limits.", strPlr);
+			continue;
+		}
+
 		fpChar = fopen(strPlr, "r");
 		if (fpChar == nullptr)
 		{
@@ -246,17 +257,23 @@ void CMud::LoadObjLimits()
 
 		for (; ;)
 		{
-			int vnum, lastlogin = 0, plevel = 0;
+			int vnum;
 			char *word;
 			OBJ_INDEX_DATA *pObjIndex;
-
-			temp_player_name[0] = '\0';
+			PlayerSectionScan player;
 
 			// A file that ends before its #End -- a zero-byte one, say -- used to
 			// keep this loop reading end-of-file forever and hang the boot.
 			if (!SkipToSection(fpChar))
 			{
 				RS.Logger.Warn("LoadObjLimits: {} ends without #End.", strPlr);
+				break;
+			}
+
+			// The file can stop on the '#' itself, or anywhere after it.
+			if (AtEndOfFile(fpChar))
+			{
+				RS.Logger.Warn("LoadObjLimits: {} ends inside a section.", strPlr);
 				break;
 			}
 
@@ -267,38 +284,30 @@ void CMud::LoadObjLimits()
 
 			if ( !str_cmp( word, "PLAYER"))
 			{
-				for ( ; ; )
+				ScanPlayerSection(fpChar, player);
+
+				if(player.lastLogin && player.level && player.level < 52 && player.lastLogin + 3456000 < current_time)
 				{
-					word   = fread_word( fpChar );
-					//NOTE: Be careful that occurrences of this word INSIDE role/desc don't fuck it up!
-					//read before/after role/desc and test accordingly
-					if(!str_cmp(word,"Name") && temp_player_name[0] == '\0')
-						sprintf(temp_player_name,"%s",fread_string( fpChar ));
-					if(!str_cmp(word,"Cabal"))
-						cabal_members[cabal_lookup(fread_string(fpChar))]++;
-					if(!str_cmp(word,"LogO") && lastlogin == 0)
-						lastlogin = fread_number(fpChar);
-					if(!str_cmp(word,"Levl"))
-						plevel = fread_number(fpChar);
-					if(!str_cmp(word,"End"))
-						break;
+					Logger.Info("Autodeleting {}.", player.name);
+					delete_char(player.name, true);
+					break;
 				}
 			}
-
-			if(lastlogin && plevel && plevel < 52 && lastlogin + 3456000 < current_time)
+			else if ( !str_cmp( word, "O") || !str_cmp( word, "OBJECT"))
 			{
-				Logger.Info("Autodeleting {}.", temp_player_name);
-				delete_char(temp_player_name, true);
-				break;
-			}
+				if (AtEndOfFile(fpChar))
+				{
+					RS.Logger.Warn("LoadObjLimits: {} ends inside a section.", strPlr);
+					break;
+				}
 
-			if ( !str_cmp( word, "O") || !str_cmp( word, "OBJECT"))
-			{
 				word = fread_word(fpChar);
 
-				if (!str_cmp(word, "Vnum"))
+				// A '#' in a description opens a "section" as far as this scan
+				// can tell, so the vnum is read only when a number follows. See
+				// TryReadNumber.
+				if (!str_cmp(word, "Vnum") && TryReadNumber(fpChar, vnum))
 				{
-					vnum = fread_number(fpChar);
 					if ( (get_obj_index(vnum)) != nullptr)
 					{
 						pObjIndex = get_obj_index(vnum);
@@ -451,7 +460,7 @@ void CMud::LoadAreas()
 
 void CMud::LoadOptions()
 {
-	game_port = stoi(Settings.GetValue("Port"));
+	game_port = static_cast<int>(Settings.GetNumber("Port"));
 	base_directory = Settings.GetValue("BaseDir");
 	player_dir = Settings.GetValue("PlayerDir");
 }
@@ -466,19 +475,25 @@ void CMud::LoadGreetingScreen()
 		return;
 	}
 
-	char tempbuf[210], buf[4096];
-	int i;
-	buf[0] = '\0';
+	// Read into a string. The banner is whatever is in the file: this was a
+	// buffer of 4096 with nothing counting what went into it, and the trim
+	// below took two characters off the end of a banner that could be empty,
+	// which wrote in front of the buffer.
+	char tempbuf[210];
+	std::string banner;
+
 	while(fgets(tempbuf,200,fp))
  	{
-		strcat(buf,tempbuf);
-		strcat(buf,"\r");
+		banner += tempbuf;
+		banner += "\r";
 	}
-	for(i=0; buf[i] != '\0'; i++)
-		;
-	buf[i-2] = '\0';
+
+	// The last line's line break, as before, when there is one to take off.
+	if (banner.size() >= 2)
+		banner.resize(banner.size() - 2);
+
    	fclose(fp);
-	help_greeting = palloc_string(buf);
+	help_greeting = palloc_string(banner.c_str());
 }
 
 void CMud::InitializeTables()

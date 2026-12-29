@@ -10,6 +10,13 @@ add_library(TestMain SHARED main.c)
 set_target_properties(TestMain PROPERTIES LINKER_LANGUAGE CXX)
 
 set(TEST_SRC_FILES act_obj_tests.c
+	act_comm_tests.c
+	act_ente_tests.c
+	act_info_tests.c
+	act_move_tests.c
+	act_wiz_tests.c
+	alias_tests.c
+	ap_tests.c
 	ban_tests.c
 	barred_tests.c
 	entity_storage_tests.c
@@ -17,35 +24,50 @@ set(TEST_SRC_FILES act_obj_tests.c
 	bug_tests.c
 	cabal_tests.c
 	comm_tests.c
+	config_tests.c
 	class_tests.c
 	db_tests.c
+	devextra_tests.c
+	dioextra_tests.c
+	editor_tests.c
 	fight_tests.c
 	gameloop_tests.c
 	handler_tests.c
 	help_tests.c
 	induction_tests.c
+	iprog_tests.c
 	login_tests.c
 	lookup_tests.c
 	magic_tests.c
 	mem_tests.c
+	misc_tests.c
 	mprog_tests.c
+	mspec_tests.c
+	mud_tests.c
+	necro_tests.c
 	note_tests.c
 	pathfind_tests.c
 	persisted_enum_tests.c
 	offering_tests.c
+	paladin_tests.c
 	pklog_tests.c
 	sitecomment_tests.c
+	skills_tests.c
+	sorcerer_tests.c
 	sitetracker_tests.c
 	graveyard_tests.c
 	handle_tests.c
 	player_tests.c
 	prof_tests.c
+	quest_tests.c
+	save_tests.c
 	queue_tests.c
 	rune_tests.c
 	spell_target_tests.c
 	theft_tests.c
 	thief_tests.c
 	vote_tests.c
+	warrior_tests.c
 	utility_tests.c
 	standalone_tests.c
 	update_tests.c

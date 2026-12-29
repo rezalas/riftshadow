@@ -302,6 +302,9 @@ void init_descriptor(int control)
 	/*
 	 * Send the greeting.
 	 */
+	// If there is one. LoadGreetingScreen only warns when the banner file is
+	// missing, and leaves this null; the first connection then read through it.
+	if (help_greeting != nullptr)
 	{
 		if (help_greeting[0] == '.')
 			write_to_buffer(dnew, help_greeting + 1, 0);
@@ -473,7 +476,12 @@ void read_from_buffer(DESCRIPTOR_DATA *d)
 	 */
 	for (i = 0, k = 0; d->inbuf[i] != '\n' && d->inbuf[i] != '\r'; i++)
 	{
-		if (k >= MAX_INPUT_LENGTH - 2)
+		// MAX_INPUT_LINE and not the size of incomm: see comm.h for why a line
+		// is held shorter than the buffer it is read into. This was
+		// MAX_INPUT_LENGTH - 2.
+		static_assert(MAX_INPUT_LINE <= MAX_INPUT_LENGTH - 2, "incomm also holds a terminator");
+
+		if (k >= MAX_INPUT_LINE)
 		{
 			write_to_descriptor(d->descriptor, "Line too long.\n\r", 0);
 
@@ -693,7 +701,6 @@ void bust_a_prompt(CHAR_DATA *ch)
 	char doors[MAX_INPUT_LENGTH];
 	EXIT_DATA *pexit;
 	int number_people;
-	bool found;
 	const char *dir_name[] = {"N", "E", "S", "W", "U", "D"};
 	int door;
 	point = buf;
@@ -741,7 +748,6 @@ void bust_a_prompt(CHAR_DATA *ch)
 		switch (*str)
 		{
 			case 'e':
-				found= false;
 				doors[0] = '\0';
 
 				for (door = 0; door < 6; door++)
@@ -752,13 +758,20 @@ void bust_a_prompt(CHAR_DATA *ch)
 						&& !IS_SET(pexit->exit_info, EX_NONOBVIOUS)
 						&& (!IS_SET(pexit->exit_info, EX_CLOSED) || is_immortal(ch)))
 					{
-						found = true;
 						strcat(doors, dir_name[door]);
 					}
 				}
 
-				if (!found || (is_affected_by(ch, AFF_BLIND) && !is_immortal(ch)))
-					strcat(buf, "none");
+				// TODO: this used to end by appending "none" when no exit was seen
+				// or the character was blind -- to buf, with strcat, while buf is
+				// being filled through `point` and has no terminator yet. The word
+				// went to the first zero byte the stack happened to hold, which can
+				// be past the end of buf, and when it did land inside buf the rest
+				// of the prompt was written over it: it has never been displayed.
+				// The write is gone and what the player sees is unchanged. Showing
+				// "none" for a room with no exits, and hiding the exits from a
+				// blind character, was plainly the intent and is not what the game
+				// has ever done, so it is a decision and not part of this repair.
 
 				sprintf(buf2, "%s", doors);
 				i = buf2;
@@ -1282,7 +1295,16 @@ bool write_to_descriptor(int desc, char *txt, int length)
  */
 void nanny(DESCRIPTOR_DATA *d, char *argument)
 {
-	char buf[MAX_STRING_LENGTH], word[200], tword[200], cword[200];
+	char buf[MAX_STRING_LENGTH];
+	// The stat allocation words. one_argument copies a word of any length into
+	// whatever it is handed, and the only bound on a word is the line it came
+	// from: argument is d->incomm, which read_from_buffer filled to
+	// MAX_INPUT_LENGTH - 2 characters when this was written and fills to
+	// MAX_INPUT_LINE now. These were 200 bytes each, so a single
+	// long token at that prompt, which is reached before any character has been
+	// saved, wrote some 4,400 bytes over this frame. Sized to the line, the copy
+	// cannot outrun the buffer. Don't shrink them without bounding the copy.
+	char word[MAX_INPUT_LENGTH], tword[MAX_INPUT_LENGTH], cword[MAX_INPUT_LENGTH];
 	std::string buffer, namebuf;
 	char arg[MAX_INPUT_LENGTH];
 	CHAR_DATA *ch;
@@ -1353,6 +1375,23 @@ void nanny(DESCRIPTOR_DATA *d, char *argument)
 			// a name of a dead char. Better practice is to notify them to
 			// choose again vs 'spanking' them and closing the connection.
 				write_to_buffer(d, "This char is dead, choose another name: ", 0);
+				return;
+			}
+
+			// Looked at before it is read. A save that was cut short is not a
+			// file the loader can be let loose on: depending on where it ends,
+			// the readers exit the game, wait for ever for a line break, or
+			// hand back nothing where a string was expected, and all of that
+			// happens here, at the name prompt, before any password. Nor may
+			// it be treated as no file at all, or the name would be offered as
+			// a new character and the first save would write over what is
+			// left. So the connection is told, and closed.
+			if (player_file_state(argument) == PlayerFileState::Damaged)
+			{
+				RS.Logger.Warn("nanny: player file for {} is incomplete; login refused.", argument);
+				write_to_buffer(d, "That character's file is damaged and cannot be loaded.\n\r"
+					"Please let an immortal know.\n\r", 0);
+				close_socket(d);
 				return;
 			}
 
@@ -3015,9 +3054,14 @@ void page_to_char(const char *txt, CHAR_DATA *ch)
 /* string pager */
 void show_string(struct descriptor_data *d, char *input)
 {
-	char buffer[4 * MAX_STRING_LENGTH];
+	// The page being put together. A string, because a page is measured in
+	// line breaks and not in bytes: this was a buffer of four times
+	// MAX_STRING_LENGTH, and a text with long lines in it (the tells kept for a
+	// player who lost their link, each of which can be a whole input line) put
+	// more than that into one page.
+	std::string buffer;
 	char buf[MAX_INPUT_LENGTH];
-	char *scan, *chk;
+	char *chk;
 	int lines = 0, toggle = 1;
 	int show_lines;
 
@@ -3039,16 +3083,20 @@ void show_string(struct descriptor_data *d, char *input)
 	else
 		show_lines = 0;
 
-	for (scan = buffer;; scan++, d->showstr_point++)
+	for (;; d->showstr_point++)
 	{
-		if (((*scan = *d->showstr_point) == '\n' || *scan == '\r') && (toggle = -toggle) < 0)
+		const char c = *d->showstr_point;
+
+		if ((c == '\n' || c == '\r') && (toggle = -toggle) < 0)
 		{
+			buffer += c;
 			lines++;
 		}
-		else if (!*scan || (show_lines > 0 && lines >= show_lines))
+		else if (!c || (show_lines > 0 && lines >= show_lines))
 		{
-			*scan = '\0';
-			write_to_buffer(d, buffer, strlen(buffer));
+			// The character that ended the page is not part of it, and the
+			// place in the text is left on it for the next page.
+			write_to_buffer(d, buffer.c_str(), buffer.size());
 			// Scanning for the first non-space is the whole of this loop. The
 			// empty body is deliberate, and the block below runs once after it
 			// rather than being the body.
@@ -3068,6 +3116,10 @@ void show_string(struct descriptor_data *d, char *input)
 			}
 
 			return;
+		}
+		else
+		{
+			buffer += c;
 		}
 	}
 }
@@ -3190,7 +3242,12 @@ void act_area(const char *format, CHAR_DATA *ch, CHAR_DATA *victim)
 					}
 				}
 
-				++str;
+				// A format that ends in '$' has brought str to its terminator here, and
+				// has already been answered as a bad code. Stepping over the terminator
+				// as if it were the code's letter carried the scan on into whatever
+				// followed the string.
+				if (*str != '\0')
+					++str;
 
 				while (*i != '\0')
 				{
@@ -3482,7 +3539,12 @@ void act_new(const char *format, CHAR_DATA *ch, ActArg arg1, ActArg arg2, ActTar
 				i = " <@@@> ";
 			}
 
-			++str;
+			// A format that ends in '$' has brought str to its terminator here, and
+			// has already been answered as a bad code. Stepping over the terminator
+			// as if it were the code's letter carried the scan on into whatever
+			// followed the string.
+			if (*str != '\0')
+				++str;
 
 			while (*i != '\0')
 			{
@@ -3751,6 +3813,13 @@ void colorconv(char *buffer, const char *txt, CHAR_DATA *ch)
 				if (*point == '{')
 				{
 					point++;
+
+					// A text that ends in '{' has no color letter after it, only
+					// its terminator, and the loop's own step would carry the
+					// scan past that.
+					if (*point == '\0')
+						break;
+
 					skip = color(*point, ch, buffer);
 
 					while (skip-- > 0)
@@ -3774,6 +3843,10 @@ void colorconv(char *buffer, const char *txt, CHAR_DATA *ch)
 				if (*point == '{')
 				{
 					point++;
+
+					if (*point == '\0')
+						break;
+
 					continue;
 				}
 

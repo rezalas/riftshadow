@@ -36,6 +36,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <vector>
 #include "merc.h"
 #include "entity/handles.h"
 #include "act_ente.h"
@@ -50,13 +51,21 @@
 /* random room generation procedure */
 ROOM_INDEX_DATA *get_random_room(CHAR_DATA *ch)
 {
-	auto getRoomIndex = []()
+	// Draws until it finds a room, as it did before 2019. Most numbers in the
+	// range have no room behind them, and for a time this loop ran only while
+	// the draw found one: it gave up, and returned null, the first time a draw
+	// missed, which is most first draws. Three of its four callers put the
+	// character in whatever comes back without looking at it.
+	//
+	// It ends because the world always holds a room that qualifies. It does
+	// not end in a world that holds none.
+	for (;;)
 	{
-		return get_room_index(number_range(0, 65535));
-	};
-	
-	for (auto room = getRoomIndex(); room != nullptr; room = getRoomIndex())
-	{
+		auto room = get_room_index(number_range(0, 65535));
+
+		if (room == nullptr)
+			continue;
+
 		if (can_see_room(ch, room)
 			&& !room_is_private(room)
 			&& !IS_SET(room->room_flags, ROOM_PRIVATE) 
@@ -73,8 +82,6 @@ ROOM_INDEX_DATA *get_random_room(CHAR_DATA *ch)
 				return room;
 		}
 	}
-
-	return nullptr;
 }
 
 /* RT Enter portals */
@@ -98,6 +105,10 @@ void do_enter(CHAR_DATA *ch, char *argument)
 		send_to_char("You don't see that here.\n\r", ch);
 		return;
 	}
+
+	// Kept from here, where the portal is known to be there, for the follower
+	// loop at the end.
+	Handle<OBJ_DATA> portalHandle = portal->self;
 
 	if (portal->item_type != ITEM_PORTAL
 		|| (IS_SET_OLD(portal->value[1], EX_CLOSED) && !is_trusted(ch, ANGEL)))
@@ -198,8 +209,27 @@ void do_enter(CHAR_DATA *ch, char *argument)
 	if (IS_SET(to_room->progtypes, RPROG_ENTRY))
 		to_room->rprogs->entry_prog(to_room, ch);
 
+	// Who was in the room we left, taken down before anybody is moved, and the
+	// portal by its handle. Each follower goes through by a call back into
+	// this function, which moves them into another room and can use the
+	// portal's last charge and destroy it. Walking the room's own list across
+	// that call carried on down the list of the room the follower had arrived
+	// in, and the portal was read again after it was gone.
+	std::vector<Handle<CHAR_DATA>> leftBehind;
+
 	for (auto fch = old_room->people; fch != nullptr; fch = fch->next_in_room)
+		leftBehind.push_back(fch->self);
+
+	for (const auto &handle : leftBehind)
 	{
+		CHAR_DATA *fch = Deref(handle);
+
+		// Gone, or already through behind somebody else.
+		if (fch == nullptr || fch->in_room != old_room)
+			continue;
+
+		portal = Deref(portalHandle);
+
 		/* no following through dead portals */
 		if (portal == nullptr || portal->value[0] == 0)
 			continue;
@@ -220,6 +250,9 @@ void do_enter(CHAR_DATA *ch, char *argument)
 			do_enter(fch, argument);
 		}
 	}
+
+	// Once more after the last follower, for the test below.
+	portal = Deref(portalHandle);
 
 	if (portal != nullptr && portal->value[0] == 0)
 	{

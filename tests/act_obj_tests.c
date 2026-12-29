@@ -1,3 +1,5 @@
+#include <string>
+
 #include "catch.hpp"
 #include "../code/entity/handles.h"
 #include "../code/act_obj.h"
@@ -590,6 +592,182 @@ SCENARIO("the word an area file spells an item type with", "[item_name_lookup]")
 		{
 			REQUIRE(!str_cmp(item_name_lookup(ITEM_CABAL_ITEM), "none"));
 			REQUIRE_FALSE(item_lookup(item_name_lookup(ITEM_CABAL_ITEM)).has_value());
+		}
+	}
+}
+
+// A pet shop keeps its stock in the room numbered one above it, and "buy"
+// looks the name up there with the buyer's own eyes. Two things follow. The
+// word "self" finds the buyer wherever the lookup runs, and anybody standing
+// in the kennel is found by name. The only test that what was found is for
+// sale was the ACT_PET bit, and a player's act flags are a different set whose
+// bit 8 is PLR_COLOR, which every new character has. So a player passed for a
+// pet, and the sale went on to stamp a mob from a prototype players do not
+// have: create_mobile logs that and ends the process.
+
+SCENARIO("a pet shop sells mobs and nothing else", "[do_buy]")
+{
+	GIVEN("a player with color on and gold to spend, in a pet shop with a kennel behind it")
+	{
+		TestWorld world;
+		TestWorld::WireSkillNumbers();
+		auto shop = world.CreateRoom("The Pet Shop");
+		auto kennel = world.CreateRoom("The Kennel");
+
+		shop->vnum = 31000;
+		SET_BIT(shop->room_flags, ROOM_PET_SHOP);
+		RoomInVnumTable listed(kennel, 31001);
+
+		auto buyer = world.CreatePlayer("Buyer", shop);
+
+		SET_BIT(buyer->act, PLR_COLOR);
+		buyer->gold = 1000000;
+
+		REQUIRE(get_room_index(31001) == kennel);
+
+		WHEN("they try to buy themselves")
+		{
+			do_buy(buyer, (char *)"self");
+
+			THEN("the shop has no such thing for sale, and nothing is spent")
+			{
+				REQUIRE(TestWorld::Heard(buyer, "Sorry, you can't buy that here."));
+				REQUIRE(buyer->gold == 1000000);
+				REQUIRE(Deref(buyer->pet) == nullptr);
+			}
+		}
+
+		WHEN("they try to buy another player who is standing in the kennel")
+		{
+			auto visitor = world.CreatePlayer("Visitor", kennel);
+
+			SET_BIT(visitor->act, PLR_COLOR);
+
+			do_buy(buyer, (char *)"visitor");
+
+			THEN("the shop has no such thing for sale, and nothing is spent")
+			{
+				REQUIRE(TestWorld::Heard(buyer, "Sorry, you can't buy that here."));
+				REQUIRE(buyer->gold == 1000000);
+				REQUIRE(Deref(buyer->pet) == nullptr);
+			}
+		}
+	}
+}
+
+// Wine poured into the crystal flute makes it glow, and the glow is an object
+// affect with a pulse: once the flute is empty the glow goes out and whoever is
+// carrying it is told. The telling did not ask whether anybody was. A flute
+// that is drunk dry while it lies on the floor -- pour, drop, drink -- has no
+// carrier, and the next object pulse sent the message through a null character.
+
+SCENARIO("the wine flute's glow fades when it is emptied", "[wine_pulse]")
+{
+	GIVEN("an empty flute that is still glowing")
+	{
+		TestWorld world;
+		TestWorld::WireSkillNumbers();
+		auto room = world.CreateRoom();
+		auto drinker = world.CreatePlayer("Drinker", room);
+		auto flute = world.CreateItem("flute", "a crystal wine flute");
+
+		flute->value[1] = 0;
+		SET_BIT(flute->extra_flags, ITEM_GLOW);
+
+		WHEN("it is lying on the floor when the pulse comes")
+		{
+			obj_to_room(flute, room);
+
+			wine_pulse(flute, nullptr);
+
+			THEN("the glow goes out, with nobody to tell")
+			{
+				REQUIRE_FALSE(IS_SET(flute->extra_flags, ITEM_GLOW));
+				REQUIRE_FALSE(TestWorld::Heard(drinker, "the light from within it fades"));
+			}
+		}
+
+		WHEN("somebody is carrying it when the pulse comes")
+		{
+			obj_to_char(flute, drinker);
+
+			wine_pulse(flute, nullptr);
+
+			THEN("the glow goes out, and they are told")
+			{
+				REQUIRE_FALSE(IS_SET(flute->extra_flags, ITEM_GLOW));
+				REQUIRE(TestWorld::Heard(drinker, "the light from within it fades"));
+			}
+		}
+	}
+}
+
+// one_argument copies the first word of a line into whatever it is handed, and
+// counts nothing. A word can be the whole input line, so what it is handed has
+// to be the size of one. do_embalm handed it a hundred bytes.
+
+SCENARIO("embalm reads the name of what to embalm, whatever its length", "[do_embalm]")
+{
+	TestWorld::WireSkillNumbers();
+
+	GIVEN("a necromancer who knows how to embalm, with nothing to embalm")
+	{
+		TestWorld world;
+		auto room = world.CreateRoom();
+		auto necromancer = world.CreatePlayer("Mortician", room, CLASS_NECROMANCER);
+
+		necromancer->pcdata->learned[gsn_embalm] = 100;
+
+		WHEN("they name something that is not there")
+		{
+			std::string line = "corpse";
+
+			do_embalm(necromancer, line.data());
+
+			THEN("they are told so")
+			{
+				REQUIRE(TestWorld::Heard(necromancer, "You don't have that item to embalm."));
+			}
+		}
+
+		WHEN("they name something with one word as long as the input line")
+		{
+			std::string line(MAX_INPUT_LENGTH - 2 - strlen("embalm "), 'a');
+
+			do_embalm(necromancer, line.data());
+
+			THEN("they are told it is not there")
+			{
+				REQUIRE(TestWorld::Heard(necromancer, "You don't have that item to embalm."));
+			}
+		}
+	}
+}
+
+// demand read the character's skill out of pcdata on its way to asking whether
+// the character was a mob.
+
+SCENARIO("a mob is made to demand something", "[do_demand]")
+{
+	TestWorld::WireSkillNumbers();
+
+	GIVEN("a mob and somebody to demand from")
+	{
+		TestWorld world;
+		auto room = world.CreateRoom();
+		auto mob = world.CreateMob("brute", room);
+		auto victim = world.CreatePlayer("Victim", room);
+
+		WHEN("it is given the command")
+		{
+			std::string line = "purse victim";
+
+			do_demand(mob, line.data());
+
+			THEN("nothing happens")
+			{
+				REQUIRE(std::string(TestWorld::Output(victim)).empty());
+			}
 		}
 	}
 }

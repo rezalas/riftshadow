@@ -348,10 +348,16 @@ void CProficiencies::TrainProficiency(char_data* ch, char_data* trainer, char* a
 
 	auto prof = ProfIndexLookup(argument);
 
+	// A name that is no proficiency looks up as -1, which is also what a
+	// trainer's unused slots hold. Searching the slots for it "found" it at any
+	// trainer who teaches fewer than four, and everything below then indexed
+	// prof_table and prof_msg_table with -1. Nothing is taught under a name
+	// that does not exist, so it gets the same answer as a real proficiency
+	// this trainer does not teach.
 	int i;
 	auto found = false;
 	const int profs_taught_size = std::size(trainer->pIndexData->profs_taught);
-	for (i = 0; i < profs_taught_size; i++)
+	for (i = 0; prof != -1 && i < profs_taught_size; i++)
 	{
 		if (trainer->pIndexData->profs_taught[i] == prof)
 		{

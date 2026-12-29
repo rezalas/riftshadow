@@ -556,8 +556,12 @@ void move_char(CHAR_DATA *ch, int door, bool automatic, bool fcharm)
 
 		if (is_affected(ch, gsn_door_bash))
 			act("$n goes crashing through the door $T.", ch, nullptr, dir_name[door], TO_ROOM);
-		else
-			sprintf(exbuf, "leave");
+
+		// The verb starts as "leave" for everybody. It used to be set only on
+		// the else of the test above, so somebody carried through a door they
+		// had just bashed open got no verb unless one of the ones below applied,
+		// and the room was shown "$n <whatever was on the stack>s <direction>."
+		sprintf(exbuf, "leave");
 
 		if (to_room->sector_type == SECT_UNDERWATER || ch->in_room->sector_type == SECT_UNDERWATER || swimmer)
 			sprintf(exbuf, "swim");
@@ -939,61 +943,67 @@ void move_char(CHAR_DATA *ch, int door, bool automatic, bool fcharm)
 
 			AFFECT_DATA *paf = affect_find(ch->affected, gsn_noxious_fumes);
 
+			// The fumes are not always there to find. new_affect_to_char
+			// refuses a character whose will is holding their body as it is,
+			// and tells them so. Everything in this block is worked out from
+			// how far the fumes have got, so with no fumes there is nothing to
+			// work out: the vapor has not taken hold, and the move goes on.
 			if (paf != nullptr)
 			{
 				paf->modifier = URANGE(0, paf->modifier, 5);
 				paf->modifier++;
+
+				init_affect(&cvaf2);
+				cvaf2.where = TO_AFFECTS;
+				cvaf2.type = gsn_noxious_fumes;
+				cvaf2.aftype = AFT_MALADY;
+				cvaf2.level = raf->level;
+				cvaf2.duration = 1;
+				cvaf2.location = APPLY_NONE;
+				cvaf2.modifier = 0;
+				cvaf2.owner = raf->owner;
+
+				switch (paf->modifier)
+				{
+					case 1:
+						dam = dice(raf->level / 3, 2);
+						break;
+					case 2:
+						dam = dice(raf->level / 3, 3);
+						break;
+					case 3:
+						dam = dice(raf->level / 3, 3);
+						send_to_char("A wave of nausea washes over you as you inhale the vapors.\n\r", ch);
+						SET_BIT(cvaf2.bitvector, AFF_POISON);
+						break;
+					case 4:
+						dam = dice(raf->level / 2, 2);
+						SET_BIT(cvaf2.bitvector, AFF_POISON);
+						break;
+					case 5:
+						dam = dice(raf->level / 2, 2);
+						send_to_char("The fumes sear your eyes, blinding you!\n\r", ch);
+						SET_BIT(cvaf2.bitvector, AFF_POISON);
+						SET_BIT(cvaf2.bitvector, AFF_BLIND);
+						break;
+					default:
+						dam = dice(raf->level / 2, 3);
+						SET_BIT(cvaf2.bitvector, AFF_POISON);
+						SET_BIT(cvaf2.bitvector, AFF_BLIND);
+						break;
+				}
+
+				if (paf->modifier >= 3)
+					cvaf2.tick_fun = poison_tick;
+
+				new_affect_join(ch, &cvaf2);
+
+				damage_new(Deref(raf->owner), ch, dam, raf->type, DAM_POISON, true,
+					HIT_UNBLOCKABLE, HIT_NOADD, HIT_NOMULT, "the noxious fumes*$");
+
+				if (!ch->in_room || ch->ghost > 0)
+					return;
 			}
-
-			init_affect(&cvaf2);
-			cvaf2.where = TO_AFFECTS;
-			cvaf2.type = gsn_noxious_fumes;
-			cvaf2.aftype = AFT_MALADY;
-			cvaf2.level = raf->level;
-			cvaf2.duration = 1;
-			cvaf2.location = APPLY_NONE;
-			cvaf2.modifier = 0;
-			cvaf2.owner = raf->owner;
-
-			switch (paf->modifier)
-			{
-				case 1:
-					dam = dice(raf->level / 3, 2);
-					break;
-				case 2:
-					dam = dice(raf->level / 3, 3);
-					break;
-				case 3:
-					dam = dice(raf->level / 3, 3);
-					send_to_char("A wave of nausea washes over you as you inhale the vapors.\n\r", ch);
-					SET_BIT(cvaf2.bitvector, AFF_POISON);
-					break;
-				case 4:
-					dam = dice(raf->level / 2, 2);
-					SET_BIT(cvaf2.bitvector, AFF_POISON);
-					break;
-				case 5:
-					dam = dice(raf->level / 2, 2);
-					send_to_char("The fumes sear your eyes, blinding you!\n\r", ch);
-					SET_BIT(cvaf2.bitvector, AFF_POISON);
-					SET_BIT(cvaf2.bitvector, AFF_BLIND);
-					break;
-				default:
-					dam = dice(raf->level / 2, 3);
-					SET_BIT(cvaf2.bitvector, AFF_POISON);
-					SET_BIT(cvaf2.bitvector, AFF_BLIND);
-					break;
-			}
-
-			if (paf->modifier >= 3)
-				cvaf2.tick_fun = poison_tick;
-
-			new_affect_join(ch, &cvaf2);
-
-			damage_new(Deref(raf->owner), ch, dam, raf->type, DAM_POISON, true, HIT_UNBLOCKABLE, HIT_NOADD, HIT_NOMULT, "the noxious fumes*$");
-
-			if (!ch->in_room || ch->ghost > 0)
-				return;
 		}
 
 		if (!is_safe(ch, Deref(raf->owner)) && is_affected(ch, gsn_neutralize))
@@ -1826,8 +1836,10 @@ void do_lock(CHAR_DATA *ch, char *argument)
 	act("$n locks the $T.", ch, nullptr, pexit->keyword, TO_ROOM);
 
 	/* lock the other side */
+	// The far side is read only if there is a far side: an exit can lead to a
+	// room the area data does not have.
 	auto to_room = pexit->u1.to_room;
-	auto pexit_rev = to_room->exit[rev_dir[door]];
+	auto pexit_rev = to_room != nullptr ? to_room->exit[rev_dir[door]] : nullptr;
 	if (to_room != nullptr && pexit_rev != nullptr && pexit_rev->u1.to_room == ch->in_room)
 	{
 		SET_BIT(pexit_rev->exit_info, EX_LOCKED);
@@ -1961,8 +1973,10 @@ void do_unlock(CHAR_DATA *ch, char *argument)
 	act("$n unlocks the $T.", ch, nullptr, pexit->keyword, TO_ROOM);
 
 	/* unlock the other side */
+	// The far side is read only if there is a far side: an exit can lead to a
+	// room the area data does not have.
 	auto to_room = pexit->u1.to_room;
-	auto pexit_rev = to_room->exit[rev_dir[door]];
+	auto pexit_rev = to_room != nullptr ? to_room->exit[rev_dir[door]] : nullptr;
 	if (to_room != nullptr && pexit_rev != nullptr && pexit_rev->u1.to_room == ch->in_room)
 	{
 		REMOVE_BIT(pexit_rev->exit_info, EX_LOCKED);
@@ -2113,8 +2127,10 @@ void do_pick(CHAR_DATA *ch, char *argument)
 	check_improve(ch, gsn_pick_lock, true, 2);
 
 	/* pick the other side */
+	// The far side is read only if there is a far side: an exit can lead to a
+	// room the area data does not have.
 	auto to_room = pexit->u1.to_room;
-	auto pexit_rev = to_room->exit[rev_dir[door]];
+	auto pexit_rev = to_room != nullptr ? to_room->exit[rev_dir[door]] : nullptr;
 	if (to_room != nullptr && pexit_rev != nullptr && pexit_rev->u1.to_room == ch->in_room)
 	{
 		REMOVE_BIT(pexit_rev->exit_info, EX_LOCKED);
@@ -3511,7 +3527,8 @@ void do_bear_call(CHAR_DATA *ch, char *argument)
 	{
 		CHAR_DATA *check = walk.Current();
 
-		if (Deref(check->master) == ch && check->pIndexData->vnum == MOB_VNUM_BEAR)
+		// A follower can be a player, and a player has no prototype to ask.
+		if (Deref(check->master) == ch && is_npc(check) && check->pIndexData->vnum == MOB_VNUM_BEAR)
 			found = true;
 	}
 
@@ -4298,7 +4315,7 @@ void do_door_bash(CHAR_DATA *ch, char *argument)
 		act("$n flies into the $T door and rebounds with a great lack of dignity!", ch, nullptr, dir_name[door], TO_ROOM);
 		act("You fly into the door $T but simply bounce off it like a lump of rock!", ch, nullptr, dir_name[door], TO_CHAR);
 
-		if (pexit->u1.to_room->people)
+		if (pexit->u1.to_room != nullptr && pexit->u1.to_room->people)
 			act("The door buckles as a heavy weight crashes against it from the other side!", pexit->u1.to_room->people, nullptr, nullptr, TO_ALL);
 
 		damage_new(ch, ch, dice(ch->level, 2), gsn_door_bash, DAM_BASH, true, HIT_UNBLOCKABLE, HIT_NOADD, HIT_NOMULT, "the impact*");
@@ -4321,8 +4338,10 @@ void do_door_bash(CHAR_DATA *ch, char *argument)
 	REMOVE_BIT(pexit->exit_info, EX_CLOSED);
 	REMOVE_BIT(pexit->exit_info, EX_JAMMED);
 
+	// The far side is read only if there is a far side: an exit can lead to a
+	// room the area data does not have.
 	auto to_room = pexit->u1.to_room;
-	auto pexit_rev = to_room->exit[rev_dir[door]];
+	auto pexit_rev = to_room != nullptr ? to_room->exit[rev_dir[door]] : nullptr;
 
 	if (to_room != nullptr && pexit_rev != nullptr && pexit_rev->u1.to_room == ch->in_room)
 	{

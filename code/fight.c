@@ -36,6 +36,7 @@
  *            of course for exclusive use by the Riftshadow MUD.           *
  ***************************************************************************/
 
+#include <vector>
 #include <sys/types.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1212,8 +1213,40 @@ int damage_new(CHAR_DATA *ch, CHAR_DATA *victim, int idam, int dt, DamageType da
 
 	if (laf != nullptr)
 	{
-		if (ch != victim)
-			damage_new(ch, Deref(laf->owner), (int)(dam * 0.25f), gsn_empathy, DAM_INTERNAL, true, HIT_UNBLOCKABLE, HIT_NOADD, HIT_NOMULT, "spiritual link");
+		// The paladin who made the link takes a quarter of the damage. Three
+		// things can be wrong with that.
+		//
+		// The paladin may be gone. Quitting strips the links a character made,
+		// and nothing else that removes a character does.
+		//
+		// The paladin may be linked back to this victim, or round to them
+		// through a third, in which case each share is handed on in turn. The
+		// shares shrink to nothing in a few steps, but a share of nothing was
+		// handed on as well, for ever. So a share that has come to nothing is
+		// delivered and goes no further. (At the far end of a chain of three
+		// that is one zero-damage line fewer than there used to be.)
+		//
+		// And the share can kill, which matters twice over. Round a ring of
+		// links it can come back and kill this victim, who then stands at the
+		// altar as a ghost while this call goes on to apply the rest of the
+		// blow to them and kill them again. And a paladin's death frees their
+		// charmed followers, of whom this victim can be one. So the victim is
+		// looked at again after the share has been dealt: if they are no
+		// longer there, or died while it was, the blow is over.
+		CHAR_DATA *linked = Deref(laf->owner);
+		const bool spentShare = dt == gsn_empathy && (int)dam == 0;
+
+		if (ch != victim && linked != nullptr && !spentShare)
+		{
+			Handle<CHAR_DATA> struck = victim->self;
+			const short ghostBefore = victim->ghost;
+
+			damage_new(ch, linked, (int)(dam * 0.25f), gsn_empathy, DAM_INTERNAL, true,
+				HIT_UNBLOCKABLE, HIT_NOADD, HIT_NOMULT, "spiritual link");
+
+			if (Deref(struck) != victim || victim->ghost > ghostBefore)
+				return 0;
+		}
 
 		dam *= .75;
 	}
@@ -3301,6 +3334,30 @@ void death_cry(CHAR_DATA *ch, bool infidels)
 	}
 }
 
+namespace
+{
+	/// The characters raw_kill is at work on, innermost last. One death can
+	/// set off another (a slain player's charmed followers are extracted, an
+	/// end function can kill somebody else), so this is a stack and not a
+	/// single slot.
+	std::vector<CHAR_DATA *> charactersBeingKilled;
+}
+
+KillInProgress::KillInProgress(CHAR_DATA *victim)
+{
+	charactersBeingKilled.push_back(victim);
+}
+
+KillInProgress::~KillInProgress()
+{
+	charactersBeingKilled.pop_back();
+}
+
+bool is_being_killed(CHAR_DATA *ch)
+{
+	return std::find(charactersBeingKilled.begin(), charactersBeingKilled.end(), ch) != charactersBeingKilled.end();
+}
+
 void raw_kill(CHAR_DATA *ch, CHAR_DATA *victim)
 {
 	int i, sn;
@@ -3311,6 +3368,9 @@ void raw_kill(CHAR_DATA *ch, CHAR_DATA *victim)
 	OBJ_DATA *obj, *obj2;
 	char wizbuf[MSL], *cname, buf[MSL], buf2[MSL];
 	bool infidels = false;
+
+	// For every way out of this function. See KillInProgress in fight.h.
+	KillInProgress dying(victim);
 
 	stop_fighting(victim, true);
 

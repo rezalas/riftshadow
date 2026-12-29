@@ -45,6 +45,7 @@
 #include "merc.h"
 #include "persisted_enum.h"
 #include "db.h"
+#include "save.h"
 #include "db2.h"
 #include "entity/handles.h"
 #include "rift.h"
@@ -2174,6 +2175,100 @@ bool SkipToSection(FILE *fp)
 	return true;
 }
 
+bool AtEndOfFile(FILE *fp)
+{
+	int c;
+
+	do
+	{
+		c = getc(fp);
+	} while (c != EOF && isspace(c));
+
+	if (c == EOF)
+		return true;
+
+	ungetc(c, fp);
+	return false;
+}
+
+bool TryReadNumber(FILE *fp, int &number)
+{
+	int c;
+
+	do
+	{
+		c = getc(fp);
+	} while (c != EOF && isspace(c));
+
+	if (c == EOF)
+		return false;
+
+	ungetc(c, fp);
+
+	// No sign is accepted. Nothing these scans read is ever written negative,
+	// and a sign followed by something else is one more way for fread_number
+	// to meet text.
+	if (!isdigit(c))
+		return false;
+
+	number = fread_number(fp);
+	return true;
+}
+
+void ScanPlayerSection(FILE *fp, PlayerSectionScan &scan)
+{
+	for (;;)
+	{
+		// A save that was cut short inside this section has no End for the
+		// loop to stop at, and no more words either. fread_word does not stop
+		// at the end of a file: it fills its buffer and ends the game, which
+		// here is the boot, so one truncated player file kept the server from
+		// starting.
+		if (AtEndOfFile(fp))
+			break;
+
+		char *word = fread_word(fp);
+
+		// This reads the section a word at a time and does not know a key from
+		// the text of a value, so a key word inside a description, a role or an
+		// alias is taken for the key. The numbers are therefore read only when
+		// a number follows: fread_number ends the process on anything else, and
+		// "Levl x" in a description, or an alias named levl, used to stop the
+		// server booting until the file was edited by hand.
+		//
+		// TODO: the scan is still fooled where that is not fatal. Text can set
+		// the level this reports, count the character into a cabal, or end the
+		// section early with the word "end", which leaves the real Cabal and
+		// Levl lines unread. Reading the section by key, as the loader in
+		// save.c does, is the fix.
+		// fread_string answers null when the file runs out inside the string.
+		if (!str_cmp(word, "Name") && scan.name[0] == '\0')
+		{
+			const char *name = fread_string(fp);
+
+			if (name != nullptr)
+				snprintf(scan.name, sizeof(scan.name), "%s", name);
+		}
+
+		if (!str_cmp(word, "Cabal"))
+		{
+			char *cabal = fread_string(fp);
+
+			if (cabal != nullptr)
+				cabal_members[cabal_lookup(cabal)]++;
+		}
+
+		if (!str_cmp(word, "LogO") && scan.lastLogin == 0)
+			TryReadNumber(fp, scan.lastLogin);
+
+		if (!str_cmp(word, "Levl"))
+			TryReadNumber(fp, scan.level);
+
+		if (!str_cmp(word, "End"))
+			break;
+	}
+}
+
 /*
  * Read a number from a file.
  */
@@ -2372,10 +2467,15 @@ void fread_vector(long vector[], FILE *fp)
  */
 char *fread_string(FILE *fp)
 {
-	char *plast;
-	char buf[MAX_BUF], c;
+	// A string, grown as the text is read. This was a buffer of MAX_BUF with
+	// nothing counting what went into it, and it is how a player file's
+	// description and role come back in. Neither is held to that length when it
+	// is written ("description +" stops at about twice it), so a character
+	// saved with a long enough description wrote past the buffer at every later
+	// login.
+	std::string buf;
+	char c;
 
-	plast = &buf[0];
 	/*
 	 * Skip blanks.
 	 * Read first char.
@@ -2385,8 +2485,10 @@ char *fread_string(FILE *fp)
 		c = getc(fp);
 	} while (isspace(c));
 
-	if ((*plast++ = c) == '~')
+	if (c == '~')
 		return &str_empty[0];
+
+	buf += c;
 
 	for (;;)
 	{
@@ -2396,7 +2498,7 @@ char *fread_string(FILE *fp)
 		 *   -- Furey
 		 */
 
-		switch (*plast = getc(fp))
+		switch (c = getc(fp))
 		{
 			case EOF:
 				/* temp fix */
@@ -2405,15 +2507,14 @@ char *fread_string(FILE *fp)
 				/* exit( 1 ); */
 				break;
 			case '\n':
-				plast++;
-				*plast++ = '\r';
+				buf += "\n\r";
 				break;
 			case '\r':
 				break;
 			case '~':
-				plast++;
-				plast[-1] = '\0';
-				return palloc_string(buf);
+				// c_str() and not the string itself: a zero byte in the file
+				// ends the text here, as it did when this was a char array.
+				return palloc_string(buf.c_str());
 				/*
 				{
 					union
@@ -2470,7 +2571,7 @@ char *fread_string(FILE *fp)
 				}
 				*/
 			default:
-				plast++;
+				buf += c;
 				break;
 		}
 	}
@@ -2531,10 +2632,17 @@ void fread_to_eol(FILE *fp)
 {
 	char c;
 
+	// To the end of the line, or of the file. A file that stops in the middle
+	// of a line has no line break left to find, and this used to go on asking
+	// for one for ever. The end of the file reads as EOF each time it is asked
+	// for; c is a char, so that is compared as one.
 	do
 	{
 		c = getc(fp);
-	} while (c != '\n' && c != '\r');
+	} while (c != '\n' && c != '\r' && !feof(fp));
+
+	if (feof(fp))
+		return;
 
 	do
 	{
@@ -2581,6 +2689,10 @@ char *fread_word(FILE *fp)
 			return word;
 		}
 	}
+
+	// The loop above filled the buffer without ending it, and the message
+	// below reads it as a string.
+	word[MAX_INPUT_LENGTH - 1] = '\0';
 
 	RS.Logger.Error("Fread_word: word too long [{}].", word);
 	exit(1);
@@ -3497,6 +3609,14 @@ void do_llimit(CHAR_DATA *ch, [[maybe_unused]] char *argument)
 		if (!str_cmp(strPlr, chkbuf))
 			break; /* Exit if == Zzz.plr file */
 
+		// As at boot: a save that was cut short is left out, because the
+		// readers below end the game on one.
+		if (player_file_state_at(strPlr) == PlayerFileState::Damaged)
+		{
+			RS.Logger.Warn("Do_llimit: {} is incomplete; left out of the limits.", strPlr);
+			continue;
+		}
+
 		fpChar = fopen(strPlr, "r");
 		if (fpChar == nullptr)
 		{
@@ -3518,6 +3638,13 @@ void do_llimit(CHAR_DATA *ch, [[maybe_unused]] char *argument)
 				break;
 			}
 
+			// The file can stop on the '#' itself, or anywhere after it.
+			if (AtEndOfFile(fpChar))
+			{
+				RS.Logger.Warn("Do_llimit: {} ends inside a section.", strPlr);
+				break;
+			}
+
 			word = fread_word(fpChar);
 
 			if (!str_cmp(word, "End"))
@@ -3525,11 +3652,19 @@ void do_llimit(CHAR_DATA *ch, [[maybe_unused]] char *argument)
 
 			if (!str_cmp(word, "O") || !str_cmp(word, "OBJECT"))
 			{
+				if (AtEndOfFile(fpChar))
+				{
+					RS.Logger.Warn("Do_llimit: {} ends inside a section.", strPlr);
+					break;
+				}
+
 				word = fread_word(fpChar);
 
-				if (!str_cmp(word, "Vnum"))
+				// A '#' in a description opens a "section" as far as this scan can
+				// tell, so the vnum is read only when a number follows. See
+				// TryReadNumber.
+				if (!str_cmp(word, "Vnum") && TryReadNumber(fpChar, vnum))
 				{
-					vnum = fread_number(fpChar);
 					if (get_obj_index(vnum) == nullptr)
 					{
 						/*	RS.Logger.Warn("Bad obj vnum in limits: {}",vnum); */

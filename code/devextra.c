@@ -64,6 +64,20 @@ bool IS_IMP(CHAR_DATA *ch)
 
 float calculate_inflation()
 {
+	// total_gold is the Gold setting times the number of characters above level
+	// 30 (update_db_gold), so it is zero on a server that has none yet, or with
+	// the setting at zero. The division below is between two longs, which makes
+	// that a trap and not an infinity: any price lookup -- buy, list, heal,
+	// bounty -- ended the process. With nothing to measure against, prices are
+	// not scaled. do_gold has always made the same test before the same sum,
+	// and like it this takes a negative total, which only a negative setting
+	// can produce and which used to scale prices below their base or below
+	// zero, as nothing to measure against either.
+	if (total_gold <= 0)
+		return 1.00f;
+
+	// TODO: this is an integer division, so the result is 1.0 until players
+	// hold all of the world's gold and 4.0 from then on, never anything between.
 	return 1.00f + 3.00f * (player_gold / total_gold);
 }
 
@@ -253,6 +267,18 @@ void clean_mud()
 		for (const auto &pname : allNames)
 		{
 			strcpy(&tbuf[0], pname.c_str());
+
+			// This loop removes the database row of a player who has no file.
+			// A file that is there and damaged is not no file: load_char_obj
+			// will not read it and says so by answering false, and taking
+			// that for "gone" would delete the row of somebody whose file
+			// wants repairing. The row would not come back with the repair,
+			// since saving only ever updates it.
+			if (player_file_state(tbuf) == PlayerFileState::Damaged)
+			{
+				RS.Logger.Warn("clean: player file for {} is incomplete; its record is kept.", pname);
+				continue;
+			}
 
 			if (!load_char_obj(d, tbuf))
 			{
@@ -1350,7 +1376,11 @@ void bounty_log(char *string)
 
 void do_credits(CHAR_DATA *ch, char *argument)
 {
-	char buf[500], buf2[500], buf3[500];
+	// buf and buf2 are the size of an input line because one_argument fills
+	// them: it copies a word of any length, and a word can be the whole line.
+	// They were 500 bytes each. buf3 only ever holds a line this function
+	// formats itself.
+	char buf[MAX_INPUT_LENGTH], buf2[MAX_INPUT_LENGTH], buf3[500];
 	CHAR_DATA *victim;
 	int i = 0;
 
@@ -1410,10 +1440,13 @@ void do_credits(CHAR_DATA *ch, char *argument)
 void bounty_credit(CHAR_DATA *ch, int credit)
 {
 	char buf[300], buf2[300], blog[500];
-	int i, old_credit = ch->pcdata->bounty_credits;
+	int i;
 
 	if (is_npc(ch))
 		return;
+
+	// Read after the test above, not in the declarations before it.
+	int old_credit = ch->pcdata->bounty_credits;
 
 	sprintf(buf, "You receive %i bounty credits for your kill!\n\r", credit);
 	send_to_char(buf, ch);
@@ -2451,8 +2484,10 @@ void do_commune(CHAR_DATA *ch, char *argument)
 
 			break;
 		case TAR_DIR:
+			// Looked up only for a direction that is one. A word that is no
+			// direction comes back as -1, and that was used as the index.
 			where = direction_lookup(target_name);
-			pexit = ch->in_room->exit[where];
+			pexit = where >= 0 ? ch->in_room->exit[where] : nullptr;
 
 			if (where < 0 || !pexit)
 			{
@@ -2808,8 +2843,10 @@ void do_call(CHAR_DATA *ch, char *argument)
 
 			break;
 		case TAR_DIR:
+			// Looked up only for a direction that is one. A word that is no
+			// direction comes back as -1, and that was used as the index.
 			where = direction_lookup(target_name);
-			pexit = ch->in_room->exit[where];
+			pexit = where >= 0 ? ch->in_room->exit[where] : nullptr;
 
 			if (where < 0 || !pexit)
 			{

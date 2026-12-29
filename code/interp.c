@@ -703,7 +703,12 @@ void interpret(CHAR_DATA *ch, char *argument)
 
 	if (!str_prefix("qc", command))
 	{
-		clear_cmd_queue(ch);
+		// The queue is in pcdata. A mob has neither, unless an immortal is
+		// wearing it, and can be handed this command by a prog or by an
+		// immortal's force.
+		if (ch->pcdata != nullptr)
+			clear_cmd_queue(ch);
+
 		return;
 	}
 

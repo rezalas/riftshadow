@@ -191,8 +191,6 @@ void do_wiznet(CHAR_DATA *ch, char *argument)
 
 void wiznet(char *string, CHAR_DATA *ch, OBJ_DATA *obj, long flag, long flag_skip, int min_level)
 {
-	char str[MAX_STRING_LENGTH];
-
 	for (OwningListWalk<DESCRIPTOR_DATA> walk(descriptor_list); !walk.Done(); walk.Step())
 	{
 		DESCRIPTOR_DATA *d = walk.Current();
@@ -211,8 +209,14 @@ void wiznet(char *string, CHAR_DATA *ch, OBJ_DATA *obj, long flag, long flag_ski
 			if (IS_SET(wch->wiznet, WIZ_PREFIX))
 				send_to_char("--> ", wch);
 
-			sprintf(str, "%s%s%s", get_char_color(wch, "wiznet"), string, END_COLOR(wch));
-			act_new(str, wch, obj, ch, TO_CHAR, POS_DEAD);
+			// A string, not a fixed buffer. What arrives here is often a whole
+			// input line with something in front of it already: every logged
+			// command, and everything check_ooc reports. The line alone can be
+			// as long as MAX_STRING_LENGTH, so it and the color codes were
+			// written past the end of one. act_new cuts the text to the length
+			// of one message, which is where a long one always ended up.
+			auto str = fmt::sprintf("%s%s%s", get_char_color(wch, "wiznet"), string, END_COLOR(wch));
+			act_new(str.c_str(), wch, obj, ch, TO_CHAR, POS_DEAD);
 		}
 	}
 }

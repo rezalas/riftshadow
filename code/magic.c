@@ -4479,7 +4479,10 @@ void spell_teleport(int /* sn */, int /* level */, CHAR_DATA *ch, SpellTarget vo
 	 * If there's no valid place to tele to, they stay put.  Better than
 	 * an infinite loop -- El
 	 */
-	if (nocrash >= 1000000)
+	// The loop above gives up after ten thousand draws, and this used to ask
+	// whether it had made a million, so it never said yes: the victim was sent
+	// to whatever the last draw was, which had just been turned down.
+	if (nocrash >= 10000)
 		pRoomIndex = victim->in_room;
 
 	if (victim != ch)
@@ -6784,7 +6787,10 @@ void colorful_end(CHAR_DATA *ch, [[maybe_unused]] AFFECT_DATA *af)
 void spell_colorful(int sn, int /* level */, CHAR_DATA *ch, SpellTarget /* vo */, CastMode /* mode */)
 {
 	AFFECT_DATA af;
-	char *parg, arg1[500], arg[500];
+	// Both the size of an input line, which is what one_argument needs: it
+	// copies a word of any length, and the target of a spell can be nearly the
+	// whole line. They were 500 bytes each.
+	char *parg, arg1[MAX_INPUT_LENGTH], arg[MAX_INPUT_LENGTH];
 	CHAR_DATA *victim;
 
 	parg = one_argument(target_name, arg1);

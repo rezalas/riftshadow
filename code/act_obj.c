@@ -3712,7 +3712,14 @@ void do_buy(CHAR_DATA *ch, char *argument)
 		pet = get_char_room(ch, arg);
 		ch->in_room = in_room;
 
-		if (pet == nullptr || !IS_SET(pet->act, ACT_PET))
+		// ACT_PET is a mob's flag, and a player's act flags are a different set
+		// in the same field: bit 8 there is PLR_COLOR, which every new character
+		// has. Without the is_npc test a player passed for stock -- "buy self"
+		// finds the buyer whichever room the lookup runs in, and anybody
+		// standing in the kennel is found by name -- and the sale went on to
+		// create_mobile with the prototype a player does not have, which ends
+		// the process.
+		if (pet == nullptr || !is_npc(pet) || !IS_SET(pet->act, ACT_PET))
 		{
 			send_to_char("Sorry, you can't buy that here.\n\r", ch);
 			return;
@@ -4431,7 +4438,10 @@ bool hands_full(CHAR_DATA *ch)
 void do_embalm(CHAR_DATA *ch, char *argument)
 {
 	OBJ_DATA *corpse;
-	char arg[100];
+	// The size of an input line, which is the size one_argument needs: it
+	// copies a word of any length into what it is given, and a word can be the
+	// whole line. This was 100 bytes.
+	char arg[MAX_INPUT_LENGTH];
 
 	if (get_skill(ch, gsn_embalm) == 0 || ch->level < skill_table[gsn_embalm].skill_level[class_index(ch->Class()->GetIndex())])
 	{
@@ -4638,6 +4648,12 @@ void do_demand(CHAR_DATA *ch, char *argument)
 
 	tname = one_argument(argument, i_name);
 	one_argument(tname, m_name);
+
+	// The skill is kept in pcdata, and the test for a mob stands below the read
+	// of it. A mob has no pcdata unless an immortal is wearing it, so that is
+	// asked first, and the rest is left in the order it was.
+	if (ch->pcdata == nullptr)
+		return;
 
 	chance = ch->pcdata->learned[gsn_demand];
 

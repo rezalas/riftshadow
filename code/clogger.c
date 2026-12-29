@@ -49,9 +49,17 @@ void CLogger::Shutdown()
 
 void CLogger::SetLevel(spdlog::level::level_enum level)
 {
-	if (spdlog::get("rs") != nullptr)
+	// Look the logger up once and test that result. This used to call
+	// spdlog::get("rs") three times and null-check only the first, and each
+	// call is a separate registry lookup that can return null as far as the
+	// compiler can tell. An optimized GCC 14 build inlines set_level() and
+	// flush_on() into the two unchecked calls, sees a store through a pointer
+	// that may be null, and reports it as -Wstringop-overflow, which is fatal
+	// for this file.
+	auto logger = spdlog::get("rs");
+	if (logger != nullptr)
 	{
-		spdlog::get("rs")->set_level(level);
-		spdlog::get("rs")->flush_on(level);
+		logger->set_level(level);
+		logger->flush_on(level);
 	}
 }

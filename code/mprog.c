@@ -530,6 +530,11 @@ void pulse_prog_arangird_patrol(CHAR_DATA *mob)
 	if (number_percent() < 70)
 		return;
 
+	// The step below is an ordinary move, and a move can kill: the patrol can
+	// walk into something that does. A mob that dies is freed, so the handle
+	// is what says whether there is still a patrol after it.
+	Handle<CHAR_DATA> patrol = mob->self;
+
 	switch (mob->in_room->vnum)
 	{
 		case 21847:
@@ -592,6 +597,9 @@ void pulse_prog_arangird_patrol(CHAR_DATA *mob)
 			return;
 	}
 
+	if (Deref(patrol) != mob || mob->in_room == nullptr)
+		return;
+
 	for (vch = mob->in_room->people; vch; vch = vch->next_in_room)
 	{
 		if (is_npc(vch))
@@ -608,10 +616,15 @@ void pulse_prog_arangird_patrol(CHAR_DATA *mob)
 		return;
 	}
 
-	if (mob->in_room->exit[dir_next]->u1.to_room->people)
+	// dir_next is the way on from the room the step above was meant to reach.
+	// The step can fail (a closed door, a rune, a charm), which leaves the
+	// patrol where it was, and that room need not have an exit that way.
+	EXIT_DATA *onward = mob->in_room->exit[dir_next];
+
+	if (onward != nullptr && onward->u1.to_room != nullptr && onward->u1.to_room->people)
 	{
 		act("You hear the heavy footsteps of an approaching patrol echo through the caves.",
-			mob->in_room->exit[dir_next]->u1.to_room->people, nullptr, nullptr, TO_ALL);
+			onward->u1.to_room->people, nullptr, nullptr, TO_ALL);
 	}
 }
 
@@ -1640,8 +1653,16 @@ void attack_prog_lesser_demon(CHAR_DATA *mob, CHAR_DATA *attacker)
 		sprintf(buf, "%s, you fool, you'll pay for this!", attacker->name);
 		do_say(mob, buf);
 
-		sprintf(buf, "%s I'll be back for ye another time, weakling.", Deref(af->owner)->name);
-		do_tell(mob, buf);
+		// This branch is taken for anyone who is not the summoner, and that
+		// includes everyone once the summoner has left the game. Then there is
+		// nobody to tell.
+		CHAR_DATA *summoner = Deref(af->owner);
+
+		if (summoner != nullptr)
+		{
+			sprintf(buf, "%s I'll be back for ye another time, weakling.", summoner->name);
+			do_tell(mob, buf);
+		}
 
 		act("$n vanishes in a crimson flash!", mob, nullptr, nullptr, TO_ROOM);
 
@@ -1796,6 +1817,13 @@ void give_prog_malaphar(CHAR_DATA *mob, CHAR_DATA *ch, OBJ_DATA *obj)
 	if (!af)
 		return;
 
+	// What he is offered decides a favor, and a favor is kept in the giver's
+	// pcdata. A mob has none (unless an immortal is wearing it): a charmed
+	// follower can be ordered to give, and its gift was written through a
+	// null. He takes no notice of one.
+	if (ch->pcdata == nullptr)
+		return;
+
 	if (obj->cost < 5000 && obj->pIndexData->limtotal > 8)
 	{
 		do_say(mob, "Surely, friend, you do not believe me to be a pauper?");
@@ -1823,6 +1851,13 @@ void bribe_prog_malaphar(CHAR_DATA *mob, CHAR_DATA *ch, int amount)
 	AFFECT_DATA *af = affect_find(mob->affected, gsn_lesser_demon);
 
 	if (!af)
+		return;
+
+	// What he is offered decides a favor, and a favor is kept in the giver's
+	// pcdata. A mob has none (unless an immortal is wearing it): a charmed
+	// follower can be ordered to give, and its gift was written through a
+	// null. He takes no notice of one.
+	if (ch->pcdata == nullptr)
 		return;
 
 	if (amount < 10000)
@@ -2448,7 +2483,11 @@ bool death_prog_cim(CHAR_DATA *mob, [[maybe_unused]] CHAR_DATA *killer)
 		continue;
 	}
 
-	extract_char(extract, true);
+	// The ward is looked for in the guard's own room, and the guard can be
+	// killed somewhere else. Then the search ends with nothing.
+	if (extract != nullptr)
+		extract_char(extract, true);
+
 	return true;
 }
 
@@ -3183,8 +3222,13 @@ void fight_prog_law_subdue(CHAR_DATA *mob, CHAR_DATA *ch)
 		RS.Queue.AddToQueue(10, "fight_prog_law_subdue", "send_to_char_queue", send_to_char_queue, "You are dimly aware of being dragged along the ground...\n\r", ch);
 		RS.Queue.AddToQueue(19, "fight_prog_law_subdue", "wake_up", wake_up, ch);
 		RS.Queue.AddToQueue(19, "fight_prog_law_subdue", "affect_strip", affect_strip, ch, gsn_subdue);
-		RS.Queue.AddToQueue(19, "fight_prog_law_subdue", "char_to_room", char_to_room, ch, pRoom);
+		// Out of the old room before into the new one. The queue runs a tick's
+		// entries in the order they were added, and these two were written the
+		// other way round, for a queue that ran the newest first: char_to_room
+		// linked the player into the destination, and char_from_room then took
+		// them out of it, leaving them in no room at all.
 		RS.Queue.AddToQueue(19, "fight_prog_law_subdue", "char_from_room", char_from_room, ch);
+		RS.Queue.AddToQueue(19, "fight_prog_law_subdue", "char_to_room", char_to_room, ch, pRoom);
 		RS.Queue.AddToQueue(20, "fight_prog_law_subdue", "send_to_char_queue", send_to_char_queue, "You are shaken awake by a fuzzy man, as seen through your own personal haze.\n\r", ch);
 		RS.Queue.AddToQueue(20, "fight_prog_law_subdue", "act_queue", act_queue, "$N comes to $S knees holding the back of $S head.", nullptr, nullptr, ch, TO_NOTVICT);
 

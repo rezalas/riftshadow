@@ -8,6 +8,7 @@
 #include "../merc.h"
 #include "chrono.h"
 #include "../magic.h"
+#include "sorcerer.h"
 #include "../comm.h"
 #include "../recycle.h"
 #include "../db.h"
@@ -203,6 +204,92 @@ void draw_rune_queue(RUNE_DATA *rune, [[maybe_unused]] CHAR_DATA *ch)
 	draw_rune(std::unique_ptr<RUNE_DATA>(rune));
 }
 
+/// Whether a self-target spell takes the caster out of the target it is handed
+/// and not out of its caster argument.
+///
+/// do_cast hands a TAR_CHAR_SELF spell the caster as its target, so either
+/// reading works there. do_rune hands a spell an object, a direction or a room,
+/// never a character, and these ten ask that for a character and use the
+/// answer without looking at it. The other self-target spells that reach
+/// do_rune never read their target at all. Nothing in the skill table tells the
+/// two kinds apart, so the ones that read it are named.
+///
+/// TODO: this list is kept by hand and is part of the review described at
+/// RuneTargetSuits. It was drawn up by reading every self-target spell that
+/// passes do_rune's gates, and it is only as current as that reading.
+/// @param fun The spell function.
+/// @return Whether it reads its caster from its target.
+static bool ReadsCasterFromTarget(SPELL_FUN *fun)
+{
+	return fun == spell_detect_evil
+		|| fun == spell_detect_good
+		|| fun == spell_detect_invis
+		|| fun == spell_detect_magic
+		|| fun == spell_pass_door
+		|| fun == spell_shield
+		|| fun == spell_stone_skin
+		|| fun == spell_absorb
+		|| fun == spell_earthsembrace
+		|| fun == spell_accumulate_heat;
+}
+
+/// Whether a spell can use what do_rune is about to hand it for a placement:
+/// an object for an armor or weapon rune, a direction for a portal rune, the
+/// room for a room rune. It is never a character.
+///
+/// This is a repair for a crash and nothing more. Only stasis wall is a rune.
+/// The gates in do_rune that were meant to keep every other spell out read the
+/// rune masks from fields that hold something else, so dozens of ordinary
+/// spells pass them. Most of those want a character, were handed an object,
+/// and dereferenced the character they did not get; those are what this
+/// refuses. The ones that never look at their target, or that know what to do
+/// with an object, go on being cast through do_rune at twice the caster's
+/// level, as they always have.
+///
+/// TODO: whether an ordinary spell should be castable through do_rune at all is
+/// a decision this leaves alone. Keeping every spell that is not a rune out of
+/// it means giving the rune masks a field of their own in skill_table.
+///
+/// TODO: review the forty spells this refuses, and rework how they are kept
+/// out. They are the thirty that pass the gates and are cast on another
+/// character (TAR_CHAR_OFFENSIVE and TAR_CHAR_DEFENSIVE: armor, sanctuary,
+/// blindness, curse, sleep and the rest) and the ten self-target spells named
+/// in ReadsCasterFromTarget. They are refused only because do_rune has no
+/// character to hand them. Nobody has decided that they are not runes, and
+/// nothing but this function and that list stands between them and the crash:
+/// a new spell of either kind that carries a CAN_* bit reaches do_rune the
+/// same way, and a self-target one that reads its target has to be added to
+/// the list by hand. For each, either it is meant to be drawn, and do_rune
+/// needs a target it can use, or it is not, and the gates should refuse it by
+/// what the table says and not by what its function happens to dereference.
+/// @param sn The skill number.
+/// @param placement RUNE_ARMOR, RUNE_WEAPON, RUNE_DOOR or RUNE_ROOM.
+/// @return Whether the spell can be called with that target.
+static bool RuneTargetSuits(int sn, int placement)
+{
+	const bool handedObject = placement == RUNE_ARMOR || placement == RUNE_WEAPON;
+
+	switch (skill_table[sn].target)
+	{
+		case TAR_IGNORE:
+			return true;
+		case TAR_DIR:
+			return placement == RUNE_DOOR;
+		case TAR_OBJ_INV:
+		case TAR_OBJ_CHAR_DEF:
+		case TAR_OBJ_CHAR_OFF:
+			// These take an object or, failing that, a character. Handed a
+			// direction they fall through to the character.
+			return handedObject;
+		case TAR_CHAR_SELF:
+			return !ReadsCasterFromTarget(skill_table[sn].spell_fun);
+		default:
+			// Every other kind is a character: offensive, defensive, ambiguous
+			// or general.
+			return false;
+	}
+}
+
 void do_rune(CHAR_DATA *ch, char *argument)
 {
 	char arg1[MAX_INPUT_LENGTH], arg2[MAX_INPUT_LENGTH], ttype[MSL];
@@ -316,6 +403,20 @@ void do_rune(CHAR_DATA *ch, char *argument)
 		}
 
 		target = RUNE_ROOM;
+	}
+
+	// The gate above reads RUNE_CAST out of skill_table[].target, which holds a
+	// TAR_* value and not a mask, and the placement tests read the rune masks
+	// out of skill_table[].dispel, which for every spell but a rune holds the
+	// CAN_* family under the same bit values. So ordinary spells get this far.
+	// A spell that would read a character out of the object, direction or room
+	// it is about to be handed is stopped here: "rune armor armor <item>" used
+	// to hand spell_armor an object, and it dereferenced the character it did
+	// not get. See RuneTargetSuits for what is deliberately let through.
+	if (!RuneTargetSuits(sn, target))
+	{
+		send_to_char("You can't draw that rune.\n\r", ch);
+		return;
 	}
 
 	if (target == RUNE_WEAPON || target == RUNE_ARMOR)

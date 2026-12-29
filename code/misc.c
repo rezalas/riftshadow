@@ -922,7 +922,13 @@ void do_chess(CHAR_DATA *ch, char *argument)
 				break;
 		}
 
-		if (piece != -1 && color != -1)
+		// A letter or a digit that is off the board comes out of the switches
+		// above as -1. move_piece checks its squares; this did not, and indexed
+		// the board with -1: a bad row read and wrote the last square of the
+		// column before, and a bad column the memory in front of the board. A
+		// square that is not on the board gets the syntax, like a color or a
+		// piece that is not one.
+		if (piece != -1 && color != -1 && col_to != -1 && row_to != -1)
 		{
 			if (chessboard[col_to][row_to] != PIECE_NONE)
 			{

@@ -1,6 +1,9 @@
 #include "catch.hpp"
 #include <algorithm>
+#include <string>
 #include "db_mocks.h"
+#include "world_fixture.h"
+#include "../code/note.h"
 #include "../code/repositories/noterepository.h"
 
 // NOTE_NOTE == 0, matching code/note.h.
@@ -220,6 +223,68 @@ SCENARIO("pruning old notes", "[note][repository]")
 				REQUIRE(db.LastSql == "DELETE FROM notes WHERE timestamp < ?");
 				REQUIRE(db.Binds == std::vector<std::string>{"1000000000"});
 			}
+		}
+	}
+}
+
+// A note in progress keeps its subject and its recipients exactly as they were
+// typed: the rest of an input line each, and an input line is as long as
+// MAX_STRING_LENGTH. "note show" formatted both, with the sender's name, into
+// one buffer of that size.
+//
+// Writing a note touches no database until it is posted, so these run on the
+// world fixture alone.
+
+SCENARIO("a note in progress is shown whatever the length of its heading", "[note][do_note]")
+{
+	GIVEN("a player writing a note")
+	{
+		TestWorld world;
+		auto room = world.CreateRoom();
+		auto writer = world.CreatePlayer("Scribe", room);
+
+		auto Note = [writer](std::string line)
+		{
+			do_note(writer, line.data());
+		};
+
+		WHEN("the subject and the recipient are short")
+		{
+			Note("to Crowd");
+			Note("subject the harvest");
+			Note("+ it was a good one");
+			TestWorld::ClearOutput(writer);
+			Note("show");
+
+			THEN("the heading and the text are shown")
+			{
+				REQUIRE(TestWorld::Heard(writer, "Scribe: the harvest\n\rTo: Crowd\n\rit was a good one\n\r"));
+			}
+		}
+
+		WHEN("the subject and the recipients each fill an input line")
+		{
+			const std::string subject(MAX_INPUT_LENGTH - 2 - strlen("note subject "), 's');
+			const std::string recipients(MAX_INPUT_LENGTH - 2 - strlen("note to "), 'r');
+
+			Note("to " + recipients);
+			Note("subject " + subject);
+			TestWorld::ClearOutput(writer);
+			Note("show");
+
+			THEN("all of both is shown")
+			{
+				auto heading = "Scribe: " + subject + "\n\rTo: " + recipients + "\n\r";
+
+				REQUIRE(TestWorld::Heard(writer, heading.c_str()));
+			}
+		}
+
+		// free_char does not free a note in progress.
+		if (writer->pnote != nullptr)
+		{
+			free_note(writer->pnote);
+			writer->pnote = nullptr;
 		}
 	}
 }

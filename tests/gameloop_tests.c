@@ -1,3 +1,5 @@
+#include <string>
+
 #include "catch.hpp"
 #include <cstring>
 #include <memory>
@@ -6,6 +8,7 @@
 #include "../code/entity/descriptor_data.h"
 #include "../code/entity/pc_data.h"
 #include "../code/gameloop.h"
+#include "../code/interp.h"
 #include "../code/merc.h"
 #include "../code/recycle.h"
 #include "world_fixture.h"
@@ -24,48 +27,6 @@
 // marks the connection for ClosePendingConnections -- so the closes here are
 // the direct ones: nanny's, and an immortal disconnecting their own connection,
 // which reaches close_socket the way quit does without quit's player file.
-
-/// Puts a connection on descriptor_list for the life of a scenario, which is
-/// what init_descriptor does for a real one. close_socket only destroys
-/// connections that are linked, so a test that wants the destruction has to
-/// link it.
-///
-/// Declare it after the TestWorld, so it goes first. If the connection is still
-/// open when the scenario ends -- which is what a regression looks like -- the
-/// list gives it up rather than destroying it, so that whoever built it frees
-/// it exactly once: the world for a player's connection, this for a bare one.
-class ListedConnection
-{
-public:
-	ListedConnection(DESCRIPTOR_DATA *d, bool ownedByWorld)
-		: connection(d->self), ownedByWorld(ownedByWorld)
-	{
-		descriptor_list.push_back(std::unique_ptr<DESCRIPTOR_DATA>(d));
-		d->globalNode = std::prev(descriptor_list.end());
-	}
-
-	~ListedConnection()
-	{
-		DESCRIPTOR_DATA *d = Deref(connection);
-
-		if (d == nullptr)
-			return;
-
-		d->globalNode->release();
-		descriptor_list.erase(d->globalNode);
-		d->globalNode = {};
-
-		if (!ownedByWorld)
-			free_descriptor(d);
-	}
-
-	ListedConnection(const ListedConnection &) = delete;
-	ListedConnection &operator=(const ListedConnection &) = delete;
-
-private:
-	Handle<DESCRIPTOR_DATA> connection;
-	bool ownedByWorld;
-};
 
 /// Registers a room under a vnum for the life of a scenario, so get_room_index
 /// finds it. The fixture's rooms are not in room_index_hash, and stop_idling
@@ -255,6 +216,63 @@ SCENARIO("a command that closes its own connection", "[gameloop][lifetime]")
 				REQUIRE(strcmp(d->inbuf, "disconn -1\n") == 0);
 				REQUIRE(d->incomm[0] == '\0');
 				REQUIRE(Deref(player->desc) == d);
+			}
+		}
+	}
+}
+
+// A player's queued commands are kept in pcdata, with a count of how many
+// there are. Running one takes it off the front and counts down. The command
+// that is run can empty the queue itself -- "qc" does, and it can ride in on
+// the end of another command -- and then the count went below nought, and the
+// next command to be queued was written in front of the array.
+
+SCENARIO("a queued command that empties the queue", "[gameloop][queue]")
+{
+	GIVEN("a playing character whose one queued command has already cleared the queue")
+	{
+		TestWorld world;
+		ROOM_INDEX_DATA *room = world.CreateRoom();
+		CHAR_DATA *player = world.CreatePlayer("Tester", room);
+		DESCRIPTOR_DATA *d = Deref(player->desc);
+		ListedConnection listed(d, true);
+
+		// What the queue looks like at the moment the game loop comes back
+		// from running a command that called clear_cmd_queue: still marked as
+		// pending for this pulse, and holding nothing.
+		player->wait = 0;
+		player->pcdata->pending = true;
+		player->pcdata->write_next = 0;
+		snprintf(player->pcdata->queue[0], sizeof(player->pcdata->queue[0]), "qc");
+
+		WHEN("the game loop runs it")
+		{
+			ProcessConnectionInput(d);
+
+			THEN("the count stays at nought")
+			{
+				REQUIRE(TestWorld::Heard(player, "Command queue cleared."));
+				REQUIRE(player->pcdata->write_next == 0);
+				REQUIRE_FALSE(player->pcdata->pending);
+			}
+		}
+	}
+
+	GIVEN("a mob, which has no queue")
+	{
+		TestWorld world;
+		ROOM_INDEX_DATA *room = world.CreateRoom();
+		CHAR_DATA *mob = world.CreateMob("drone", room);
+
+		WHEN("it is handed the command that clears one")
+		{
+			std::string line = "qc";
+
+			interpret(mob, line.data());
+
+			THEN("nothing happens")
+			{
+				REQUIRE(mob->pcdata == nullptr);
 			}
 		}
 	}

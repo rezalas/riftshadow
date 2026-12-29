@@ -51,6 +51,8 @@
 #include "db.h"
 #include "utility.h"
 #include "./repositories/noterepository.h"
+#include "./include/spdlog/fmt/bundled/format.h"
+#include "./include/spdlog/fmt/bundled/printf.h"
 
 NOTE_DATA *note_free;
 
@@ -659,8 +661,12 @@ void parse_note(CHAR_DATA *ch, char *argument, int type)
 			return;
 		}
 
-		sprintf(buf, "%s: %s\n\rTo: %s\n\r", ch->pnote->sender, ch->pnote->subject, ch->pnote->to_list);
-		send_to_char(buf, ch);
+		// A string. The subject and the list of recipients are each kept as the
+		// rest of an input line, with nothing holding them shorter, and an input
+		// line is as long as buf. Either of them with the sender's name in front
+		// was enough to write past the end of it.
+		auto heading = fmt::sprintf("%s: %s\n\rTo: %s\n\r", ch->pnote->sender, ch->pnote->subject, ch->pnote->to_list);
+		send_to_char(heading.c_str(), ch);
 		send_to_char(ch->pnote->text, ch);
 		return;
 	}

@@ -4936,6 +4936,11 @@ void modify_location(CHAR_DATA *ch, ApplyLocation location, int mod, bool add)
 				ch->pcdata->ethos += mod;
 			break;
 		case APPLY_BEAUTY:
+			// Beauty is kept in pcdata, like the ethos above, and an affect or
+			// an item that changes it can land on a mob.
+			if (is_npc(ch))
+				break;
+
 			if (ch->pcdata->beauty + mod > MAX_BEAUTY)
 				ch->pcdata->beauty = MAX_BEAUTY;
 			else
